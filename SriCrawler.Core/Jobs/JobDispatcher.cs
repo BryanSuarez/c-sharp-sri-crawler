@@ -43,7 +43,8 @@ public sealed class JobDispatcher(IServiceScopeFactory scopes, IOptions<Extracti
             // Oldest turn per company, then FIFO within that company. Leave the rest in the outbox.
             var next = await (from dispatch in db.Dispatches
                 join extraction in db.Extractions on dispatch.ExtractionId equals extraction.Id
-                where dispatch.DispatchedAt == null && extraction.JobStatus == JobStatus.Queued
+                where dispatch.DispatchedAt == null && (extraction.JobStatus == JobStatus.Queued ||
+                        extraction.JobStatus == JobStatus.Retrying && extraction.NextRetryAt != null && extraction.NextRetryAt <= now)
                     && extraction.ExpiresAt > now && (extraction.EncryptedPassword != null || extraction.RetryMode == SelectedRetryMode.Parsing)
                     && reserved.Count(x => x.CompanyId == extraction.CompanyId) < options.Value.MaxConcurrentPerCompany
                 let lastTurn = (from previous in db.Dispatches
@@ -56,6 +57,9 @@ public sealed class JobDispatcher(IServiceScopeFactory scopes, IOptions<Extracti
             var item = next.Dispatch;
             item.HangfireJobId = jobs.Enqueue<ExtractionWorker>(x => x.ExecuteAsync(item.ExtractionId, CancellationToken.None));
             item.DispatchedAt = DateTimeOffset.UtcNow;
+            // From here the usual recovery of queued retries applies again.
+            await db.Extractions.Where(x => x.Id == item.ExtractionId && x.JobStatus == JobStatus.Retrying)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.NextRetryAt, (DateTimeOffset?)null).SetProperty(x => x.LastActivityAt, now), token);
             await db.SaveChangesAsync(token);
             published.Add((item.ExtractionId, next.CompanyId));
         }
@@ -81,6 +85,8 @@ public sealed class JobDispatcher(IServiceScopeFactory scopes, IOptions<Extracti
             var activeAttempt = job.ActiveAttemptId is Guid attemptId ? await db.Attempts.SingleOrDefaultAsync(x => x.Id == attemptId, token) : null;
             if (activeAttempt is not null && activeAttempt.FinishedAt is null) AttemptDiagnosticsStore.MarkInterrupted(activeAttempt, now);
             job.JobStatus = JobStatus.Failed;
+            job.FailureCode = "credentialsExpired";
+            job.NextRetryAt = null;
             job.ExtractionStatus = await db.Results.AnyAsync(x => x.ExtractionId == job.Id && x.DownloadStatus == Models.Enums.DocumentDownloadStatus.Downloaded, token)
                 ? Models.Enums.ExtractionStatus.Partial : Models.Enums.ExtractionStatus.Failed;
             job.Stage = ExtractionStage.Finished;
@@ -93,7 +99,7 @@ public sealed class JobDispatcher(IServiceScopeFactory scopes, IOptions<Extracti
         }
         await db.SaveChangesAsync(token);
         // Retry queue publication failures without needing the API or Laravel to be running.
-        var orphanedRetries = await db.Extractions.AsNoTracking().Where(x => x.JobStatus == JobStatus.Retrying && x.LastActivityAt < now.AddMinutes(-3)).OrderBy(x => x.LastActivityAt).ThenBy(x => x.Id).Take(20).ToListAsync(token);
+        var orphanedRetries = await db.Extractions.AsNoTracking().Where(x => x.JobStatus == JobStatus.Retrying && x.NextRetryAt == null && x.LastActivityAt < now.AddMinutes(-3)).OrderBy(x => x.LastActivityAt).ThenBy(x => x.Id).Take(20).ToListAsync(token);
         foreach (var job in orphanedRetries)
         {
             jobs.Enqueue<ExtractionWorker>(x => x.ExecuteAsync(job.Id, CancellationToken.None));

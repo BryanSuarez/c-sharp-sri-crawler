@@ -26,6 +26,8 @@ internal sealed class ReceivedDocumentsSession(
     public IPage Page => Session.Page;
     private PlaywrightSession Session => _session ?? throw new InvalidOperationException("Session is not initialized.");
 
+    public Models.Enums.ExtractionErrorCode? LoginRejection => _session?.LoginRejection;
+
     public async Task<SriUserProfile?> LoginAsync(ReceivedDocumentsQuery query)
     {
         Task<PlaywrightSession> pending;
@@ -67,7 +69,13 @@ internal sealed class ReceivedDocumentsSession(
         // Wait for startup to settle so a late browser cannot escape cancellation cleanup.
         if (creation is null) return;
         PlaywrightSession created;
-        try { created = await creation; }
+        try { created = await creation.WaitAsync(TimeSpan.FromSeconds(60)); }
+        catch (TimeoutException)
+        {
+            // Do not keep the worker waiting for a browser that never started; close it if it ever does.
+            _ = creation.ContinueWith(late => late.Result.DisposeAsync().AsTask(), TaskContinuationOptions.OnlyOnRanToCompletion);
+            return;
+        }
         catch { return; /* The factory cleans up failed startup. */ }
         await ExtractionDiagnostics.MeasureAsync(DiagnosticOperation.SessionCleanup, () => created.DisposeAsync().AsTask());
     }

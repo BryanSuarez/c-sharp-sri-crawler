@@ -63,6 +63,7 @@ public sealed class CrawlerDbContext(DbContextOptions<CrawlerDbContext> options)
                 if (property.Name is "CompanyId") property.SetMaxLength(64);
                 if (property.Name is "TaxpayerId" or "IssuerTaxpayerId") property.SetMaxLength(13);
                 if (property.Name is "AccessKey") property.SetMaxLength(49);
+                if (property.Name is "FailureCode") property.SetMaxLength(64);
             }
     }
 }

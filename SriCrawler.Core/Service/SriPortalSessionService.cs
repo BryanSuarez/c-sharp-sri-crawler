@@ -39,7 +39,7 @@ public sealed class SriPortalSessionService(ILogger<SriPortalSessionService>? lo
             await fetch(
                 'https://srienlinea.sri.gob.ec/comprobantes-electronicos-internet' +
                 '/pages/consultas/recibidos/j_security_check',
-                { method:'POST', body: b, credentials:'include',
+                { method:'POST', body: b, credentials:'include', signal: AbortSignal.timeout(30000),
                   headers:{'Content-Type':'application/x-www-form-urlencoded'} });
         }", body);
     }

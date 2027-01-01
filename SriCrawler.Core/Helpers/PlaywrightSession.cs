@@ -14,6 +14,9 @@ namespace DescagaCompronanteSRI.Helpers
     {
         public IPage Page { get; private set; } = null!;
 
+        /// <summary>Why SRI rejected the last login, when LoginAsync returned no profile.</summary>
+        public Models.Enums.ExtractionErrorCode? LoginRejection { get; set; }
+
         private IPlaywright _pw = null!;
         private IBrowser _browser = null!;
         private IBrowserContext _ctx = null!;
@@ -195,9 +198,11 @@ namespace DescagaCompronanteSRI.Helpers
         public async ValueTask DisposeAsync()
         {
             ExtractionDiagnostics.Event(_logger, LogLevel.Debug, DiagnosticEvent.BrowserEvent, code: "sessionClosing");
-            try { await Page.CloseAsync(); } catch { }
-            try { await _ctx.CloseAsync(); } catch { }
-            try { await _browser.CloseAsync(); } catch { }
+            // A frozen browser must not keep the worker busy; disposing the driver ends its processes.
+            var limit = TimeSpan.FromSeconds(10);
+            try { await Page.CloseAsync().WaitAsync(limit); } catch { }
+            try { await _ctx.CloseAsync().WaitAsync(limit); } catch { }
+            try { await _browser.CloseAsync().WaitAsync(limit); } catch { }
             try { _pw.Dispose(); } catch { }
             ExtractionDiagnostics.Event(_logger, LogLevel.Debug, DiagnosticEvent.BrowserEvent, code: "sessionClosed");
         }

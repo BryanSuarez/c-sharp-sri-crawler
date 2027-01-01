@@ -19,7 +19,8 @@ public enum DiagnosticEvent
 {
     Accepted = 1300, IdempotentMatch, Dispatched, AttemptStarted, TaxpayerBusy, StageChanged,
     PageProcessed, RetryScheduled, AttemptInterrupted, AttemptFinished, OperationFinished,
-    ProfileUnavailable, BrowserEvent, TransportRetry, ParserRequest, DispatchRecovered, DiagnosticsUnavailable, DocumentIssue
+    ProfileUnavailable, BrowserEvent, TransportRetry, ParserRequest, DispatchRecovered, DiagnosticsUnavailable, DocumentIssue,
+    SessionRenewed, ExtractionDeferred
 }
 
 public sealed record TimingAggregate(string Name, long Count, double TotalDurationMs,

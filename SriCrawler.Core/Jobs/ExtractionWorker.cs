@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using DescagaCompronanteSRI.Diagnostics;
+using DescagaCompronanteSRI.Services;
 using DescagaCompronanteSRI.Contracts;
 using DescagaCompronanteSRI.Models.Dtos;
 using DescagaCompronanteSRI.Models.Enums;
@@ -52,13 +54,20 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
         await using var startTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
         record = (await ExtractionLifecycle.LockAsync(db, extractionId, cancellationToken))!;
         if (ExtractionLifecycle.IsTerminal(record.JobStatus)) return;
+        // A late delivery must not shorten a wait requested after a CAPTCHA.
+        if (record.NextRetryAt > DateTimeOffset.UtcNow) return;
         if (record.JobStatus == JobStatus.CancellationRequested)
         {
             await ExtractionLifecycle.CancelAsync(db, record, DateTimeOffset.UtcNow, cancellationToken);
             await startTransaction.CommitAsync(cancellationToken);
             return;
         }
-        var transientFailures = await db.Attempts.CountAsync(x => x.ExtractionId == extractionId && x.ErrorCode == "interrupted", cancellationToken);
+        var deferrals = await db.Attempts.Where(x => x.ExtractionId == extractionId && x.ErrorCode == ExtractionFailures.Captcha)
+            .Select(x => x.Number).ToListAsync(cancellationToken);
+        // Every wait starts a new set of short retries.
+        var lastDeferral = deferrals.DefaultIfEmpty(0).Max();
+        var transientFailures = await db.Attempts.CountAsync(x => x.ExtractionId == extractionId && x.Number > lastDeferral &&
+            ExtractionFailures.Transient.Contains(x.ErrorCode), cancellationToken);
         if (record.ExpiresAt <= DateTimeOffset.UtcNow || (record.EncryptedPassword is null && record.RetryMode != SelectedRetryMode.Parsing) || transientFailures >= 3)
         {
             await FailAsync(db, record, "executionExpired", cancellationToken);
@@ -79,6 +88,8 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
         record.AttemptCount++;
         record.ActiveAttemptId = attemptId;
         record.JobStatus = JobStatus.Running;
+        record.FailureCode = null;
+        record.NextRetryAt = null;
         record.Stage = record.RetryMode == SelectedRetryMode.Parsing ? ExtractionStage.Processing : ExtractionStage.Login;
         record.StartedAt ??= DateTimeOffset.UtcNow;
         record.LastActivityAt = DateTimeOffset.UtcNow;
@@ -94,9 +105,10 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var deadline = DateTimeOffset.UtcNow.AddHours(options.Value.AttemptTimeoutHours);
         execution.CancelAfter(TimeSpan.FromHours(options.Value.AttemptTimeoutHours));
-        var cancellationMonitor = MonitorCancellationAsync(extractionId, attemptId, execution);
-        var heartbeat = HeartbeatAsync(connection, extractionId, attemptId, execution);
         var progress = new PersistentExtractionProgress(factory, parser, storage, extractionId, attemptId, query, validator, validationOptions, reuseResolver);
+        var stalled = new StrongBox<bool>();
+        var cancellationMonitor = MonitorAsync(extractionId, attemptId, progress, stalled, execution);
+        var heartbeat = HeartbeatAsync(connection, extractionId, attemptId, execution);
         try
         {
             var response = record.RetryMode == SelectedRetryMode.Parsing
@@ -110,8 +122,13 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
                 response.Errors.Add(new(ExtractionErrorCode.PaginationInconsistent, "Documents from an earlier attempt could not be verified."));
             }
             await progress.CheckpointAsync(response, execution.Token);
+            if (response.Interruption == ExtractionErrorCode.CaptchaRejected && deferrals.Count < SriRetryPolicy.CaptchaDeferrals.Count)
+            {
+                diagnostics.Finish(DiagnosticsCoverage.Complete, DiagnosticOutcome.Failed);
+                if (await DeferAsync(extractionId, attemptId, SriRetryPolicy.CaptchaDeferrals[deferrals.Count], execution.Token)) return;
+            }
             diagnostics.Finish(DiagnosticsCoverage.Complete, response.Status is ExtractionStatus.Completed or ExtractionStatus.NoDocuments ? DiagnosticOutcome.Succeeded : DiagnosticOutcome.Failed);
-            if (!await CompleteAsync(extractionId, attemptId, JobStatus.Completed, null, execution.Token, record.RetryMode == SelectedRetryMode.Parsing && response.Status != ExtractionStatus.Completed)) return;
+            if (!await CompleteAsync(extractionId, attemptId, JobStatus.Completed, null, execution.Token, record.RetryMode == SelectedRetryMode.Parsing && response.Status != ExtractionStatus.Completed, response.FailureCode)) return;
             ExtractionDiagnostics.Event(logger, LogLevel.Information, DiagnosticEvent.AttemptFinished, durationMs: diagnostics.Snapshot().ActiveDurationMs,
                 outcome: response.Status is ExtractionStatus.Completed or ExtractionStatus.NoDocuments ? DiagnosticOutcome.Succeeded : DiagnosticOutcome.Failed, detail: ExtractionDiagnostics.Name(response.Status));
         }
@@ -128,21 +145,22 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
             }
             ExtractionDiagnostics.Event(logger, LogLevel.Warning, DiagnosticEvent.AttemptInterrupted,
                 code: execution.IsCancellationRequested ? "executionInterrupted" : "executionFailed", errorType: e.GetType().Name);
+            var reason = stalled.Value ? ExtractionFailures.Stalled : ExtractionFailures.Classify(e);
             // Never turn an exhausted execution into a successful Hangfire/business result.
             if (transientFailures < 2 && record.ExpiresAt > DateTimeOffset.UtcNow && DateTimeOffset.UtcNow < deadline)
             {
-                if (await SetRetryingBestEffortAsync(extractionId, attemptId))
+                if (await SetRetryingBestEffortAsync(extractionId, attemptId, reason))
                 {
                     jobs.Schedule<ExtractionWorker>(x => x.ExecuteAsync(extractionId, CancellationToken.None),
                         TimeSpan.FromSeconds(transientFailures == 0 ? 30 : 120));
                     ExtractionDiagnostics.Event(logger, LogLevel.Warning, DiagnosticEvent.RetryScheduled,
-                        code: "interrupted", detail: transientFailures == 0 ? 30 : 120);
+                        code: reason, detail: transientFailures == 0 ? 30 : 120);
                 }
             }
             else
             {
                 if (await CompleteAsync(extractionId, attemptId, JobStatus.Failed,
-                    execution.IsCancellationRequested ? "executionInterrupted" : "executionFailed", CancellationToken.None))
+                    reason != ExtractionFailures.Interrupted ? reason : execution.IsCancellationRequested ? "executionInterrupted" : "executionFailed", CancellationToken.None))
                     ExtractionDiagnostics.Event(logger, LogLevel.Error, DiagnosticEvent.AttemptFinished, code: "executionFailed");
             }
         }
@@ -172,7 +190,7 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
         catch (OperationCanceledException) when (execution.IsCancellationRequested) { }
         catch (Exception) { execution.Cancel(); }
     }
-    private async Task<bool> SetRetryingBestEffortAsync(Guid id, Guid attempt, string code = "interrupted")
+    private async Task<bool> SetRetryingBestEffortAsync(Guid id, Guid attempt, string code)
     {
         try
         {
@@ -189,6 +207,7 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
             if (ExtractionDiagnostics.Current is { } diagnostics)
                 await AttemptDiagnosticsStore.SaveAsync(db, id, attempt, diagnostics.Snapshot(), CancellationToken.None);
             record.JobStatus = JobStatus.Retrying;
+            record.FailureCode = code;
             record.LastActivityAt = DateTimeOffset.UtcNow;
             await db.Attempts.Where(x => x.Id == attempt).ExecuteUpdateAsync(s => s.SetProperty(x => x.FinishedAt, DateTimeOffset.UtcNow).SetProperty(x => x.ErrorCode, code));
             await db.SaveChangesAsync();
@@ -198,13 +217,39 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
         catch (Exception) { return false; /* The reconciler recovers stale executions when persistence returns. */ }
     }
 
-    private async Task MonitorCancellationAsync(Guid id, Guid attempt, CancellationTokenSource execution)
+    /// <summary>Returns the extraction to the outbox until the wait ends, so it does not hold anyone else's turn.</summary>
+    private async Task<bool> DeferAsync(Guid id, Guid attempt, TimeSpan wait, CancellationToken token)
+    {
+        await using var db = await factory.CreateDbContextAsync(token);
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var record = (await ExtractionLifecycle.LockAsync(db, id, token))!;
+        var now = DateTimeOffset.UtcNow;
+        if (record.ActiveAttemptId != attempt || record.JobStatus != JobStatus.Running || now + wait >= record.ExpiresAt) return false;
+        if (ExtractionDiagnostics.Current is { } diagnostics)
+            await AttemptDiagnosticsStore.SaveAsync(db, id, attempt, diagnostics.Snapshot(), token);
+        record.JobStatus = JobStatus.Retrying;
+        record.Stage = ExtractionStage.Queued;
+        record.FailureCode = ExtractionFailures.Captcha;
+        record.NextRetryAt = ExtractionLifecycle.Timestamp(now + wait);
+        record.LastActivityAt = now;
+        await db.Attempts.Where(x => x.Id == attempt).ExecuteUpdateAsync(s => s.SetProperty(x => x.FinishedAt, now)
+            .SetProperty(x => x.ErrorCode, ExtractionFailures.Captcha), token);
+        await db.Dispatches.Where(x => x.ExtractionId == id).ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.DispatchedAt, (DateTimeOffset?)null).SetProperty(x => x.HangfireJobId, (string?)null), token);
+        await db.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        ExtractionDiagnostics.Event(logger, LogLevel.Warning, DiagnosticEvent.ExtractionDeferred, code: ExtractionFailures.Captcha, detail: (int)wait.TotalSeconds);
+        return true;
+    }
+
+    private async Task MonitorAsync(Guid id, Guid attempt, PersistentExtractionProgress progress, StrongBox<bool> stalled, CancellationTokenSource execution)
     {
         try
         {
             while (!execution.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(options.Value.CancellationPollIntervalSeconds), execution.Token);
+                if (progress.Idle > TimeSpan.FromSeconds(options.Value.StallTimeoutSeconds)) { stalled.Value = true; execution.Cancel(); return; }
                 await using var db = await factory.CreateDbContextAsync(execution.Token);
                 if (!await db.Extractions.AnyAsync(x => x.Id == id && x.ActiveAttemptId == attempt && x.JobStatus == JobStatus.Running, execution.Token))
                 { execution.Cancel(); return; }
@@ -230,6 +275,8 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
     private static async Task FailAsync(CrawlerDbContext db, ExtractionRecord record, string code, CancellationToken token)
     {
         record.JobStatus = JobStatus.Failed;
+        record.FailureCode = code;
+        record.NextRetryAt = null;
         record.EncryptedPassword = null;
         record.FinishedAt = DateTimeOffset.UtcNow;
         record.Stage = ExtractionStage.Finished;
@@ -242,7 +289,7 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
             ErrorJson = ExtractionJobs.Serialize(new { code, message = "The extraction can no longer execute." }) });
         await db.SaveChangesAsync(token);
     }
-    private async Task<bool> CompleteAsync(Guid id, Guid attempt, JobStatus status, string? errorCode, CancellationToken token, bool retryParsingFailed = false)
+    private async Task<bool> CompleteAsync(Guid id, Guid attempt, JobStatus status, string? errorCode, CancellationToken token, bool retryParsingFailed = false, string? failureCode = null)
     {
         await using var db = await factory.CreateDbContextAsync(token);
         await using var transaction = await db.Database.BeginTransactionAsync(token);
@@ -272,6 +319,7 @@ public sealed partial class ExtractionWorker(IDbContextFactory<CrawlerDbContext>
         e.Stage = ExtractionStage.Finished;
         e.FinishedAt = DateTimeOffset.UtcNow;
         e.EncryptedPassword = null;
+        e.FailureCode = e.ExtractionStatus is ExtractionStatus.Completed or ExtractionStatus.NoDocuments ? null : errorCode ?? failureCode;
         var run = await db.Attempts.SingleAsync(x => x.Id == attempt, token);
         run.FinishedAt = DateTimeOffset.UtcNow;
         run.ErrorCode = errorCode;

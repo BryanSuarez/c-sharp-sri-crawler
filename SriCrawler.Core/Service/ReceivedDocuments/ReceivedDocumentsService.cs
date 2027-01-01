@@ -19,6 +19,17 @@ public sealed class ReceivedDocumentsService(
     public Task<ReceivedDocumentsResponse> RunAsync(ReceivedDocumentsQuery query, IExtractionProgress progress, CancellationToken token) => ExecuteAsync(query, progress, token);
     private async Task<ReceivedDocumentsResponse> ExecuteAsync(ReceivedDocumentsQuery query, IExtractionProgress? progress, CancellationToken token)
     {
+        // Confirmed files are found again after signing in, so a new session continues instead of starting over.
+        for (var renewal = 0; ; renewal++)
+        {
+            var result = await ExecuteSessionAsync(query, progress, suspectSilentLoss: renewal == 0, token);
+            if (result.Interruption != ExtractionErrorCode.SessionExpired || renewal >= SriRetryPolicy.SessionRenewals) return result;
+            ExtractionDiagnostics.Event(logger, LogLevel.Warning, DiagnosticEvent.SessionRenewed, code: "sessionExpired", detail: renewal + 1);
+        }
+    }
+
+    private async Task<ReceivedDocumentsResponse> ExecuteSessionAsync(ReceivedDocumentsQuery query, IExtractionProgress? progress, bool suspectSilentLoss, CancellationToken token)
+    {
         var result = new ReceivedDocumentsResponse { CompanyId = query.CompanyId, TaxpayerId = query.User, AccumulateDocuments = progress is null };
         var stage = ExtractionErrorCode.LoginFailed;
         try
@@ -27,7 +38,7 @@ public sealed class ReceivedDocumentsService(
             if (progress is not null) await progress.StageAsync(ExtractionStage.Login, token);
             var profile = await session.LoginAsync(query).WaitAsync(token);
             if (profile is null)
-                return Fail(result, stage, "SRI login failed.");
+                return Fail(result, session.LoginRejection ?? stage, "SRI rejected the login.");
             result.BusinessName = profile.BusinessName;
 
             stage = ExtractionErrorCode.PortalAccessFailed;
@@ -48,7 +59,7 @@ public sealed class ReceivedDocumentsService(
             stage = ExtractionErrorCode.PaginationNavigationFailed;
             if (progress is not null) await progress.StageAsync(ExtractionStage.Processing, token);
             if (progress is not null) await progress.CheckpointAsync(result, token);
-            await TraverseAsync(session, query, queryResult.Value!, result, progress, token);
+            await TraverseAsync(session, query, queryResult.Value!, result, progress, suspectSilentLoss, token);
             SetStatus(result);
         }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
@@ -68,16 +79,18 @@ public sealed class ReceivedDocumentsService(
     }
 
     private async Task TraverseAsync(IReceivedDocumentsSession session, ReceivedDocumentsQuery query,
-        ReceivedDocumentsPageSnapshot snapshot, ReceivedDocumentsResponse result, IExtractionProgress? progress, CancellationToken token)
+        ReceivedDocumentsPageSnapshot snapshot, ReceivedDocumentsResponse result, IExtractionProgress? progress, bool suspectSilentLoss, CancellationToken token)
     {
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var fingerprints = new HashSet<string>(StringComparer.Ordinal);
         var expectedPage = 1;
         var rowsVisited = 0;
         var consistent = true;
+        var failedInARow = 0;
         void Error(ExtractionErrorCode code, string message, int? row = null)
         {
             consistent = false;
+            Report(result, code);
             result.Errors.Add(new(code, message, row, expectedPage));
             ExtractionDiagnostics.Safely(() => logger.LogWarning("Received pagination page {Page}: {Reason}", expectedPage, message));
         }
@@ -142,7 +155,14 @@ public sealed class ReceivedDocumentsService(
                 if (document is null)
                 {
                     document = await ProcessDocumentAsync(session, query, row, expectedPage, token);
+                    if (document.Errors.Any(x => x.Code == ExtractionErrorCode.SessionExpired))
+                    {
+                        // The document did not fail: it is downloaded again with the next session.
+                        Error(ExtractionErrorCode.SessionExpired, "The SRI session ended during the downloads.", row.RowIndex);
+                        return;
+                    }
                     if (progress is not null) await progress.SaveAsync(document, token);
+                    failedInARow = document.NotDelivered ? failedInARow + 1 : 0;
                 }
                 if (result.AccumulateDocuments) result.Documents.Add(document);
                 result.ProcessedCount++;
@@ -159,6 +179,12 @@ public sealed class ReceivedDocumentsService(
                     ExtractionDiagnostics.Event(logger, LogLevel.Warning, DiagnosticEvent.DocumentIssue, code: ExtractionDiagnostics.Name(error.Code),
                         stage: ExtractionStage.Processing, detail: document.Storage is null ? null : ExtractionDiagnostics.Name(document.Storage.Provider));
                 document.SourceXml = null;
+                if (suspectSilentLoss && failedInARow >= SriRetryPolicy.SuspiciousDownloadFailures)
+                {
+                    // Checked only once per attempt, so documents that SRI really cannot deliver never stop the rest.
+                    Error(ExtractionErrorCode.SessionExpired, "Several downloads failed in a row; the SRI session is opened again.", row.RowIndex);
+                    return;
+                }
                 if (progress is not null) await progress.CheckpointAsync(result, token);
                 ExtractionDiagnostics.Safely(() => logger.LogDebug("Received page {Page}, row {Row}: {Status}, acquisition {AcquisitionSource}, provider {provider}; {Count} results accumulated.",
                     expectedPage, row.RowIndex, document.DownloadStatus, ExtractionDiagnostics.Name(document.AcquisitionSource),
@@ -208,6 +234,7 @@ public sealed class ReceivedDocumentsService(
         result.Status = result.DownloadedCount > 0
             ? complete && result.FailedCount == 0 ? ExtractionStatus.Completed : ExtractionStatus.Partial
             : complete && result.DiscoveredCount == 0 ? ExtractionStatus.NoDocuments : ExtractionStatus.Failed;
+        if (result.Status == ExtractionStatus.Failed) Report(result, ExtractionErrorCode.DownloadFailed);
     }
 
     private async Task<ReceivedDocumentResponse> ProcessDocumentAsync(
@@ -232,6 +259,7 @@ public sealed class ReceivedDocumentsService(
             if (!download.IsSuccess)
             {
                 var error = download.Error! with { RowIndex = rowIndex, PageNumber = pageNumber };
+                result.NotDelivered = error.Code is ExtractionErrorCode.DownloadFailed or ExtractionErrorCode.InvalidDocument;
                 result.Errors.Add(error);
                 if (error.Code is ExtractionErrorCode.InvalidDocument or ExtractionErrorCode.InputTooLarge)
                     result.Validation = new() { Status = DocumentValidationStatus.Invalid, ValidatorVersion = validator.Version,
@@ -282,8 +310,20 @@ public sealed class ReceivedDocumentsService(
         return result;
     }
 
+    private static void Report(ReceivedDocumentsResponse result, ExtractionErrorCode code)
+    {
+        result.FailureCode ??= ExtractionDiagnostics.Name(code);
+        if (code is ExtractionErrorCode.CaptchaRejected or ExtractionErrorCode.SessionExpired)
+        {
+            // These explain the interruption better than any earlier inconsistency.
+            result.Interruption = code;
+            result.FailureCode = ExtractionDiagnostics.Name(code);
+        }
+    }
+
     private static ReceivedDocumentsResponse Fail(ReceivedDocumentsResponse result, ExtractionErrorCode code, string message)
     {
+        Report(result, code);
         result.Status = ExtractionStatus.Failed;
         result.Errors.Add(new(code, message));
         return result;

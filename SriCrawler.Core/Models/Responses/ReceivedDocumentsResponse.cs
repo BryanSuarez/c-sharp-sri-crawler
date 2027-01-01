@@ -31,6 +31,10 @@ public sealed class ReceivedDocumentsResponse
     public int FailedCount => DiscoveredCount - DownloadedCount;
     public List<ReceivedDocumentResponse> Documents { get; } = [];
     public List<ExtractionError> Errors { get; } = [];
+    /// <summary>First reason that prevented a complete traversal. Individual documents report their own errors.</summary>
+    public string? FailureCode { get; set; }
+    /// <summary>SRI interrupted the run in a way that the crawler can recover from.</summary>
+    [JsonIgnore] public ExtractionErrorCode? Interruption { get; set; }
     [JsonIgnore] public bool QuerySucceeded { get; set; }
 }
 

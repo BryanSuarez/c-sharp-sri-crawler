@@ -24,6 +24,8 @@ public sealed class ExtractionJobOptions
     [Range(1, 3600)] public int SyncWaitSeconds { get; set; } = 120;
     [Range(1, 64)] public int WorkerCount { get; set; } = 1;
     [Range(1, 48)] public int AttemptTimeoutHours { get; set; } = 6;
+    // Longer than every bounded wait of login, query, pagination and downloads.
+    [Range(1, 21600)] public int StallTimeoutSeconds { get; set; } = 600;
     [Range(1, 168)] public int CredentialLifetimeHours { get; set; } = 24;
     [Range(1, 60)] public int DispatchIntervalSeconds { get; set; } = 5;
     [Range(1, 30)] public int CancellationPollIntervalSeconds { get; set; } = 2;
@@ -44,7 +46,8 @@ public sealed record ExtractionSummary(Guid ExtractionId, string CompanyId, stri
     DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt,
     DateTimeOffset? LastActivityAt, int DiscoveredCount, int DownloadedCount, int FailedCount,
     int ConversionFailedCount, int ConversionUnsupportedCount, PaginationProgress Pagination,
-    int ValidationIssueCount = 0, int MetadataIssueCount = 0, int NewlyDownloadedCount = 0, int ReusedCount = 0, ExtractionTimings? Timings = null, DateTimeOffset? CancellationRequestedAt = null, DateTimeOffset? CancelledAt = null, SelectedRetryInfo? Retry = null);
+    int ValidationIssueCount = 0, int MetadataIssueCount = 0, int NewlyDownloadedCount = 0, int ReusedCount = 0, ExtractionTimings? Timings = null, DateTimeOffset? CancellationRequestedAt = null, DateTimeOffset? CancelledAt = null, SelectedRetryInfo? Retry = null,
+    string? FailureCode = null, string? FailureMessage = null, DateTimeOffset? NextRetryAt = null);
 [JsonConverter(typeof(ApiEnumConverter<SelectedRetryMode>))]
 public enum SelectedRetryMode { Download, Parsing }
 public sealed record SelectedRetryInfo(Guid SourceExtractionId, SelectedRetryMode Mode, int SelectedCount);

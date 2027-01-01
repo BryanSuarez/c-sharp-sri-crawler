@@ -46,6 +46,10 @@ public sealed class ExtractionRecord
     public DateTimeOffset? FinishedAt { get; set; }
     public DateTimeOffset? LastActivityAt { get; set; }
     public string PaginationJson { get; set; } = "{}";
+    /// <summary>Why the extraction failed, or why it is waiting to run again.</summary>
+    public string? FailureCode { get; set; }
+    /// <summary>Set only while the extraction waits outside the queue.</summary>
+    public DateTimeOffset? NextRetryAt { get; set; }
 }
 public sealed class ExtractionAttempt
 {
