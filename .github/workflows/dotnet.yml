@@ -23,20 +23,20 @@ jobs:
     env:
       SRI_TEST_POSTGRES: Host=127.0.0.1;Database=sri_test;Username=sri;Password=ci-test-only
       SRI_TEST_PARSER: http://127.0.0.1:3007/
+      # Local portal fixtures in Chrome. They never contact SRI.
+      SRI_BROWSER_TESTS: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Setup .NET
         uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
-          dotnet-version: |
-            7.0.x
-            8.0.x
+          global-json-file: global.json
       - name: Build and test parser
         run: |
           docker build -t sri-parser:ci sri-document-parser
           docker run -d --name parser -p 127.0.0.1:3007:3000 sri-parser:ci
-          docker run --rm -v "$PWD/sri-document-parser:/app" -w /app node:22-bookworm-slim sh -c 'corepack enable && corepack prepare pnpm@11.19.0 --activate && pnpm install --frozen-lockfile && pnpm test'
+          docker run --rm -v "$PWD/sri-document-parser:/app" -w /app node:24-bookworm-slim sh -c 'corepack enable && corepack prepare pnpm@11.19.0 --activate && pnpm install --frozen-lockfile && pnpm test'
           for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:3007/health && break; sleep 1; done
           curl -fsS http://127.0.0.1:3007/health
       - name: Restore
@@ -47,6 +47,8 @@ jobs:
         run: |
           dotnet build DescagaCompronanteSRI.Tests --configuration Release --no-restore
           dotnet build SriCrawler.Worker --configuration Release --no-restore
+      - name: Verify Chrome for browser tests
+        run: google-chrome --version
       - name: Test
         run: dotnet test DescagaCompronanteSRI.Tests --configuration Release --no-build --verbosity normal
       - name: Verify browser in worker container
