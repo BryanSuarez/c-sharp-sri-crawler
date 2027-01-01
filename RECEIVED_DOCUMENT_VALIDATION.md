@@ -10,7 +10,7 @@ The request body, asynchronous execution, pagination and storage keys are unchan
 | `validation.identityStatus` | `notVerified`, `verified`, `mismatch` | Whether the file's key could be identified and matched. |
 | `storageStatus` | `notAttempted`, `stored`, `failed` | Confirmed storage outcome. |
 | `metadataParseStatus` | `notChecked`, `parsed`, `partial`, `failed` | Conversion of the five table amount/date fields. |
-| `parseStatus` / `jsonParseStatus` | Existing parsing states | C# interpretation and Node JSON conversion remain separate. |
+| `jsonParseStatus` | `parsed`, `failed`, `unsupported`, `notApplicable` | Node JSON conversion, independent of the saved file. |
 
 Invalid, unsupported or unfinished validation produces a failed download with storage `notAttempted`. Valid files can have failed parsing or incomplete metadata and still be downloaded. Storage failures retain valid validation evidence. Database failures after storage stop the attempt; recovery can overwrite the deterministic key and commit its result.
 

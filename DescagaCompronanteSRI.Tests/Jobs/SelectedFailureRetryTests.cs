@@ -290,8 +290,7 @@ public sealed class SelectedFailureRetryTests
                 var reference = await storage.SaveAsync(new(query.CompanyId, query.User, query.Year, query.Month, DocumentDirection.Received, query.DocumentType, Key(0)), content, token);
                 await progress.SaveAsync(new() { DownloadFormat = DownloadFormat.Xml, Metadata = new() { AuthorizationNumber = Key(0) },
                     DownloadStatus = DocumentDownloadStatus.Downloaded, StorageStatus = DocumentStorageStatus.Stored, Storage = reference,
-                    Validation = validation, XmlHash = validation.Sha256, SourceXml = System.Text.Encoding.UTF8.GetString(bytes),
-                    ParseStatus = DocumentParseStatus.Parsed, ParsedDocument = new { fixture = true } }, token);
+                    Validation = validation, XmlHash = validation.Sha256, SourceXml = System.Text.Encoding.UTF8.GetString(bytes) }, token);
                 throw new IOException("Synthetic interruption after confirmed persistence.");
             }
             var response = new ReceivedDocumentsResponse { CompanyId = query.CompanyId, TaxpayerId = query.User, QuerySucceeded = true, Status = ExtractionStatus.Completed };

@@ -65,14 +65,11 @@ public class ReceivedDocumentsBrowserTests
         var document = rowResult.Value!;
         Assert.Equal("1234567890123456789012345678901234567890123456789", document.Metadata.AuthorizationNumber);
 
-        var parser = new DocumentParser();
-        var xmlResult = await new XmlDocumentDownloadStrategy(parser, NullLogger<XmlDocumentDownloadStrategy>.Instance)
+        var xmlResult = await new XmlDocumentDownloadStrategy(NullLogger<XmlDocumentDownloadStrategy>.Instance)
             .DownloadAsync(session, document);
         Assert.True(xmlResult.IsSuccess);
         await using var xmlContent = xmlResult.Value!;
         Assert.Equal(DocumentValidationStatus.Valid, (await DocumentValidatorTests.Validator().ValidateAsync(xmlContent, DocumentType.Invoice, document.Metadata.AuthorizationNumber)).Status);
-        var parsed = await parser.ParseAsync(xmlContent, DocumentType.Invoice);
-        Assert.Equal(DocumentParseStatus.Parsed, parsed.Status);
 
         var pdfResult = await new PdfDocumentDownloadStrategy(NullLogger<PdfDocumentDownloadStrategy>.Instance)
             .DownloadAsync(session, document);
@@ -91,7 +88,7 @@ public class ReceivedDocumentsBrowserTests
         finally { File.Delete(path); }
 
         var limits = Options.Create(new DescagaCompronanteSRI.Validation.DocumentValidationOptions { MaxXmlBytes = 16, MaxPdfBytes = 16 });
-        var oversizedXml = await new XmlDocumentDownloadStrategy(parser, NullLogger<XmlDocumentDownloadStrategy>.Instance, limits)
+        var oversizedXml = await new XmlDocumentDownloadStrategy(NullLogger<XmlDocumentDownloadStrategy>.Instance, limits)
             .DownloadAsync(session, document);
         var oversizedPdf = await new PdfDocumentDownloadStrategy(NullLogger<PdfDocumentDownloadStrategy>.Instance, limits)
             .DownloadAsync(session, document);

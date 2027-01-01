@@ -410,7 +410,6 @@ public sealed class CompanyWorkloadTests
             services.AddSingleton<IReceivedExtractionRunner>(p => p.GetRequiredService<OrderedRunner>());
             services.AddScoped<ExtractionWorker>();
             services.AddSingleton<IDocumentStorage, UnusedStorage>();
-            services.AddScoped<IDocumentParser, DescagaCompronanteSRI.Services.ReceivedDocuments.DocumentParser>();
             var result = new Fixture { Database = name, Connection = connection, Services = services.BuildServiceProvider() };
             await using var db = result.Db(); await db.Database.MigrateAsync(); return result;
         }

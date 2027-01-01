@@ -43,12 +43,6 @@ public sealed partial class ExtractionJobs
         {
             var key = row.Identity;
             var parsingFailed = row.JsonStatus == DocumentParseStatus.Failed;
-            if (mode == SelectedRetryMode.Parsing && !parsingFailed && row.DownloadStatus == DocumentDownloadStatus.Downloaded && format == DownloadFormat.Xml)
-            {
-                // Only legacy parsing needs the historical response; load one document at a time.
-                var json = await db.Results.Where(x => x.Id == row.Id && x.ExtractionId == sourceId).Select(x => x.ResponseJson).SingleAsync(token);
-                parsingFailed = Deserialize<ReceivedDocumentResponse>(json).ParseStatus == DocumentParseStatus.Failed;
-            }
             var eligible = mode == SelectedRetryMode.Download
                 ? row.DownloadStatus == DocumentDownloadStatus.Failed
                 : row.DownloadStatus == DocumentDownloadStatus.Downloaded && format == DownloadFormat.Xml && row.FileId != null &&

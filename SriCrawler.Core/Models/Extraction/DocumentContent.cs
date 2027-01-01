@@ -9,6 +9,3 @@ public sealed class DocumentContent(Stream stream, DownloadFormat format, string
     public DownloadFormat Format { get; } = format;
     public ValueTask DisposeAsync() => Stream.DisposeAsync();
 }
-
-public sealed record DocumentParseResult(
-    DocumentParseStatus Status, object? Document = null, ExtractionError? Error = null);

@@ -293,14 +293,13 @@ La respuesta incluye los resultados de todas las páginas procesadas, incluso fi
       },
       "downloadFormat": "xml",
       "downloadStatus": "downloaded",
-      "parseStatus": "parsed",
       "storage": {
         "provider": "s3",
         "bucket": "configured-bucket",
         "key": "acme/1234567890001/2026/01/received/invoice/1111111111111111111111111111111111111111111111111.xml"
       },
       "filePath": null,
-      "parsedDocument": {},
+      "documentJson": {},
       "errors": []
     }
   ],
@@ -314,8 +313,8 @@ La respuesta incluye los resultados de todas las páginas procesadas, incluso fi
 - `pagination.duplicateCount`: filas repetidas omitidas. Se conserva el primer resultado de cada clave y se procesan los documentos nuevos, pero el recorrido queda `incomplete`.
 - `discoveredCount = downloadedCount + failedCount`: incluye un resultado por clave distinta y uno por fila ilegible. Excluye duplicados omitidos; el total del portal se contrasta con las filas recorridas, incluidos esos duplicados.
 - `downloadStatus`: `downloaded` o `failed`. Descargado significa obtenido y guardado con las comprobaciones actuales; no certifica validez contable ni validación XML estricta.
-- `parseStatus`: `parsed`, `failed`, `unsupported` o `notApplicable` (PDF). Un error de interpretación conserva el archivo descargado y se reporta en `errors` del documento; no cambia su estado de descarga.
-- `parsedDocument`: contenido interpretado con propiedades JSON en inglés. Las guías siguen sin interpretación conectada y producen `unsupported`.
+- `documentJson`: contenido del XML convertido por el parser de Node. Se guarda una sola vez y llega en el detalle del documento y en el resultado síncrono; se omite en PDF y cuando no hay conversión.
+- `jsonParseStatus` (listado y detalle): `parsed`, `failed`, `unsupported` o `notApplicable` (PDF). Un error de conversión conserva el archivo descargado y se reporta en los errores de la extracción. Las guías producen `unsupported`.
 - `storage`: referencia estable con `provider` (`local`, `s3` o `r2`), `bucket` y `key`. En local, `bucket` es `null` y `filePath` contiene la ruta física; en remoto, `filePath` es `null`. Sin almacenamiento confirmado, `storage` es `null`. No se devuelven URLs firmadas.
 - `metadata` puede ser `null` si la fila no pudo leerse. `pageNumber` comienza en uno y `rowIndex` comienza en cero dentro de cada página.
 - Cada error contiene `code`, `message`, `pageNumber` y `rowIndex` (ubicaciones `null` cuando no corresponden). Los códigos existentes son `loginFailed`, `portalAccessFailed`, `queryFailed`, `rowReadFailed`, `downloadFailed`, `parsingFailed`, `unsupportedDocumentType`, `storageFailed` y `unexpectedError`.

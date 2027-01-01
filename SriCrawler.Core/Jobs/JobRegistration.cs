@@ -84,7 +84,6 @@ public static class JobRegistration
         services.AddScoped<IReceivedDocumentsSessionFactory, ReceivedDocumentsSessionFactory>();
         services.AddOptions<ReceivedDocumentsPaginationOptions>().BindConfiguration("ReceivedDocumentsPagination").ValidateDataAnnotations().ValidateOnStart();
         services.AddScoped<IReceivedDocumentsPage, ReceivedDocumentsPage>();
-        services.AddScoped<IDocumentParser, DocumentParser>();
         services.AddScoped<IDocumentDownloadStrategy, XmlDocumentDownloadStrategy>();
         services.AddScoped<IDocumentDownloadStrategy, PdfDocumentDownloadStrategy>();
         services.AddScoped<IDocumentDownloader, DocumentDownloader>();
