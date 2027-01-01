@@ -146,12 +146,12 @@ public sealed class ApiSecurityTests
         await using var factory = new SecurityFactory(); using var client = Client(factory, factory.Company.Token);
         var specification = factory.Services.GetRequiredService<Swashbuckle.AspNetCore.Swagger.ISwaggerProvider>().GetSwagger("v1");
         Assert.DoesNotContain("/api/SriEmitidos/consultar", specification.Paths.Keys);
-        Assert.NotEmpty(specification.Paths["/api/received-documents/query"].Operations[Microsoft.OpenApi.Models.OperationType.Post].Security);
-        var administration = specification.Paths["/api/admin/companies/{companyId}/api-keys"].Operations[Microsoft.OpenApi.Models.OperationType.Post];
-        Assert.NotEmpty(administration.Security); Assert.True(administration.Responses.ContainsKey("401"));
-        var download = specification.Paths["/api/received-documents/extractions/{id}/documents/{documentId}/file"].Operations[Microsoft.OpenApi.Models.OperationType.Get];
-        Assert.Equal("binary", download.Responses["200"].Content["application/pdf"].Schema.Format);
-        Assert.Equal("string", specification.Components.Schemas["CompanyApiKeySummary"].Properties["status"].Type);
+        Assert.NotEmpty(specification.Paths["/api/received-documents/query"].Operations![HttpMethod.Post].Security!);
+        var administration = specification.Paths["/api/admin/companies/{companyId}/api-keys"].Operations![HttpMethod.Post];
+        Assert.NotEmpty(administration.Security!); Assert.True(administration.Responses!.ContainsKey("401"));
+        var download = specification.Paths["/api/received-documents/extractions/{id}/documents/{documentId}/file"].Operations![HttpMethod.Get];
+        Assert.Equal("binary", download.Responses!["200"].Content!["application/pdf"].Schema!.Format);
+        Assert.Equal(Microsoft.OpenApi.JsonSchemaType.String, specification.Components!.Schemas!["CompanyApiKeySummary"].Properties!["status"].Type);
     }
 
     internal sealed class SecurityFactory(string environment = "Production", string mode = "required", bool realDatabase = false,

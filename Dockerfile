@@ -1,11 +1,12 @@
 # ─────────────────────────────────────────────
 # STAGE 1 — Build
 # ─────────────────────────────────────────────
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
-COPY DescagaCompronanteSRI/DescagaCompronanteSRI.csproj  DescagaCompronanteSRI/
-COPY TwoCaptcha/TwoCaptcha.csproj                         TwoCaptcha/
+# Shared .NET version and library versions
+COPY global.json Directory.Build.props Directory.Packages.props ./
+COPY DescagaCompronanteSRI/DescagaCompronanteSRI.csproj DescagaCompronanteSRI/
 COPY DescagaCompronanteSRI/packages.lock.json DescagaCompronanteSRI/
 COPY SriCrawler.Core/SriCrawler.Core.csproj SriCrawler.Core/
 COPY SriCrawler.Core/packages.lock.json SriCrawler.Core/
@@ -17,7 +18,6 @@ RUN dotnet restore DescagaCompronanteSRI/DescagaCompronanteSRI.csproj \
 RUN dotnet restore SriCrawler.Worker/SriCrawler.Worker.csproj --locked-mode
 
 COPY DescagaCompronanteSRI/ DescagaCompronanteSRI/
-COPY TwoCaptcha/             TwoCaptcha/
 COPY SriCrawler.Worker/ SriCrawler.Worker/
 COPY SriCrawler.Core/ SriCrawler.Core/
 
@@ -35,17 +35,19 @@ RUN test -x /app/publish/.playwright/node/linux-x64/node \
 # ─────────────────────────────────────────────
 # STAGE 2 — Runtime con Chrome + Xvfb + VPN
 # ─────────────────────────────────────────────
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 
 # ── Dependencias del sistema para Chrome + Xvfb ──────────────────────────────
 RUN apt-get update && apt-get install -y --no-install-recommends \
     # Chrome deps
-    libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 \
-    libcups2 libdrm2 libxkbcommon0 libxcomposite1 \
-    libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 \
-    libpango-1.0-0 libcairo2 libatspi2.0-0 \
+    libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 \
+    libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 \
+    libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 \
+    libpango-1.0-0 libcairo2 libatspi2.0-0t64 \
     fonts-liberation fonts-noto-color-emoji \
     wget curl ca-certificates \
+    # Playwright's Node driver and the PostgreSQL client
+    libatomic1 libgssapi-krb5-2 \
     # Xvfb — pantalla virtual para Chrome "visible" sin monitor real
     xvfb x11-utils \
     # OpenVPN para VPN dentro del contenedor
@@ -64,11 +66,6 @@ WORKDIR /app
 
 COPY --from=build /app/publish .
 
-# ── Instalar Chromium de Playwright como fallback ────────────────────────────
-RUN PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    dotnet /app/Microsoft.Playwright.dll install chromium \
-    || true
-
 RUN mkdir -p /app/wwwroot && chmod 777 /app/wwwroot
 RUN mkdir -p /app/vpn       && chmod 700 /app/vpn
 
@@ -79,7 +76,6 @@ RUN chmod +x /app/entrypoint.sh
 ENV ASPNETCORE_ENVIRONMENT=Production \
     ASPNETCORE_URLS=http://+:8080 \
     DOTNET_RUNNING_IN_CONTAINER=true \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     SRI_BROWSER_HEADLESS=false \
     # Xvfb — Chrome usará este display virtual
     DISPLAY=:99
@@ -94,7 +90,9 @@ FROM runtime AS worker
 COPY --from=build /app/worker .
 ENV CRAWLER_ASSEMBLY=SriCrawler.Worker.dll
 
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS migrate
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS migrate
+# PostgreSQL client
+RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-2 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/publish .
 RUN mkdir -p /app/wwwroot

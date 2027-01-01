@@ -27,7 +27,8 @@ namespace DescagaCompronanteSRI.Tests.Jobs;
 
 public sealed class PostgresFactAttribute : FactAttribute
 {
-    public PostgresFactAttribute()
+    public PostgresFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1) : base(sourceFilePath, sourceLineNumber)
     {
         if (Environment.GetEnvironmentVariable("SRI_TEST_POSTGRES") is null)
             Skip = "Set SRI_TEST_POSTGRES to an isolated PostgreSQL test database.";
@@ -35,7 +36,8 @@ public sealed class PostgresFactAttribute : FactAttribute
 }
 public sealed class ParserIntegrationFactAttribute : FactAttribute
 {
-    public ParserIntegrationFactAttribute()
+    public ParserIntegrationFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1) : base(sourceFilePath, sourceLineNumber)
     {
         if (Environment.GetEnvironmentVariable("SRI_TEST_POSTGRES") is null || Environment.GetEnvironmentVariable("SRI_TEST_PARSER") is null)
             Skip = "Set SRI_TEST_POSTGRES and SRI_TEST_PARSER for the real HTTP parser integration.";

@@ -8,7 +8,6 @@ using DescagaCompronanteSRI.Services.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using Xunit.Abstractions;
 
 namespace DescagaCompronanteSRI.Tests.Storage;
 
@@ -86,7 +85,8 @@ public class StorageIntegrationTests(ITestOutputHelper output)
 
 public sealed class StorageFactAttribute : FactAttribute
 {
-    public StorageFactAttribute()
+    public StorageFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1) : base(sourceFilePath, sourceLineNumber)
     {
         if (Environment.GetEnvironmentVariable("SRI_STORAGE_TESTS") != "1")
             Skip = "Set SRI_STORAGE_TESTS=1 to write/read/delete synthetic documents in the configured remote bucket.";

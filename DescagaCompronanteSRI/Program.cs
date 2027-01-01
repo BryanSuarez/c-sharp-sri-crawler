@@ -3,12 +3,11 @@ using DescagaCompronanteSRI.Jobs;
 using DescagaCompronanteSRI.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Hangfire;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using DescagaCompronanteSRI.Contracts;
 using DescagaCompronanteSRI.Services;
 using DescagaCompronanteSRI.Services.ReceivedDocuments;
 using DescagaCompronanteSRI.Models.Enums;
-using Microsoft.OpenApi.Any;
 using DescagaCompronanteSRI.Services.Storage;
 using DescagaCompronanteSRI.ApiSecurity;
 using DescagaCompronanteSRI.Security;
@@ -123,9 +122,9 @@ app.Run();
 
 static OpenApiSchema EnumSchema<T>() where T : struct, Enum => new()
 {
-    Type = "string",
-    Enum = Enum.GetNames<T>().Select(name => (IOpenApiAny)new OpenApiString(
-        System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(name))).ToList()
+    Type = JsonSchemaType.String,
+    Enum = Enum.GetNames<T>().Select(name => (System.Text.Json.Nodes.JsonNode)
+        System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(name)).ToList()
 };
 
 public partial class Program { }

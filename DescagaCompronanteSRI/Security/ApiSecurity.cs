@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.Options;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
 namespace DescagaCompronanteSRI.ApiSecurity;
@@ -165,17 +165,18 @@ public sealed class ApiSecurityOperationFilter(IOptions<ApiSecurityOptions> opti
 {
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {
+        operation.Responses ??= [];
         if (context.MethodInfo.Name == nameof(DescagaCompronanteSRI.Controllers.ReceivedDocumentsController.DownloadFile))
-            operation.Responses["200"] = new OpenApiResponse { Description = "Registered document file", Content = new Dictionary<string, OpenApiMediaType>
-                { ["application/xml"] = new() { Schema = new() { Type = "string", Format = "binary" } },
-                    ["application/pdf"] = new() { Schema = new() { Type = "string", Format = "binary" } } } };
+            operation.Responses["200"] = new OpenApiResponse { Description = "Registered document file", Content = new Dictionary<string, IOpenApiMediaType>
+                { ["application/xml"] = new OpenApiMediaType { Schema = BinarySchema() },
+                    ["application/pdf"] = new OpenApiMediaType { Schema = BinarySchema() } } };
         var policies = context.MethodInfo.GetCustomAttributes(true).OfType<AuthorizeAttribute>()
             .Concat(context.MethodInfo.DeclaringType!.GetCustomAttributes(true).OfType<AuthorizeAttribute>());
         if (!policies.Any(x => x.Policy == ApiAccess.AdminPolicy || (x.Policy == ApiAccess.CompanyPolicy && options.Value.Mode == ApiSecurityMode.Required))) return;
-        operation.Security = [new OpenApiSecurityRequirement { [new OpenApiSecurityScheme
-            { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "ApiKey" } }] = [] }];
-        operation.Responses.TryAdd("401", new() { Description = "A valid API key is required." });
-        operation.Responses.TryAdd("403", new() { Description = "The credential does not permit this operation." });
-        operation.Responses.TryAdd("503", new() { Description = "Credential verification or persistence is unavailable." });
+        operation.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("ApiKey", context.Document)] = [] }];
+        operation.Responses.TryAdd("401", new OpenApiResponse { Description = "A valid API key is required." });
+        operation.Responses.TryAdd("403", new OpenApiResponse { Description = "The credential does not permit this operation." });
+        operation.Responses.TryAdd("503", new OpenApiResponse { Description = "Credential verification or persistence is unavailable." });
     }
+    private static OpenApiSchema BinarySchema() => new() { Type = JsonSchemaType.String, Format = "binary" };
 }
