@@ -30,6 +30,10 @@ public sealed class SriSchemaCatalog
             // Two official XSDs declare XML 1.1 but contain XML 1.0-compatible schema declarations.
             // Normalize only this trusted resource's declaration; downloaded documents remain untouched.
             text = System.Text.RegularExpressions.Regex.Replace(text, "^<\\?xml version=\"1\\.1\"", "<?xml version=\"1.0\"");
+            // The technical specification (annex 22) defines two legends; the published XSDs only list the first one,
+            // although SRI authorizes receipts with both.
+            text = text.Replace("<xsd:pattern value=\"CONTRIBUYENTE RÉGIMEN RIMPE\"/>",
+                "<xsd:pattern value=\"CONTRIBUYENTE RÉGIMEN RIMPE\"/><xsd:pattern value=\"CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE\"/>", StringComparison.Ordinal);
             using var source = new StringReader(text);
             using var reader = XmlReader.Create(source, SafeSriXml.Settings());
             set.Add(null, reader);
