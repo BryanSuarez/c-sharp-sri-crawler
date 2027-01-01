@@ -45,6 +45,19 @@ public sealed class DocumentValidatorTests
         Assert.Equal(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(xml))), result.Sha256);
         Assert.Equal(0, content.Stream.Position);
     }
+    [Theory]
+    [MemberData(nameof(OfficialXmlFiles))]
+    public async Task Xml_AcceptsEveryRimpeLegendOfTheTechnicalSpecification(string file)
+    {
+        const string published = "CONTRIBUYENTE RÉGIMEN RIMPE", popular = "CONTRIBUYENTE NEGOCIO POPULAR - RÉGIMEN RIMPE";
+        var xml = Fixture(file); Assert.Contains(published, xml);
+        var type = Enum.Parse<DocumentType>(file.Split('_')[0] switch { "factura" => "Invoice", "NotaCredito" => "CreditNote", "NotaDebito" => "DebitNote",
+            "LiquidacionCompra" => "PurchaseSettlement", "GuiaRemision" => "RemissionGuide", _ => "Withholding" });
+        await using var accepted = DocumentParserTestsContent(xml.Replace(published, popular));
+        Assert.Equal(DocumentValidationStatus.Valid, (await Validator().ValidateAsync(accepted, type, AccessKey(xml))).Status);
+        await using var invented = DocumentParserTestsContent(xml.Replace(published, "OTRO RÉGIMEN"));
+        Assert.Equal(DocumentValidationStatus.Invalid, (await Validator().ValidateAsync(invented, type, AccessKey(xml))).Status);
+    }
     private static DocumentContent DocumentParserTestsContent(string xml, string? source = null) => new(new MemoryStream(Encoding.UTF8.GetBytes(xml)), DownloadFormat.Xml, source);
     [Fact]
     public async Task Xml_InvalidUtf8IsRejectedWithoutReplacingDocumentCharacters()

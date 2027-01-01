@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using DescagaCompronanteSRI.Contracts;
 using DescagaCompronanteSRI.Helpers;
 using DescagaCompronanteSRI.Models.Dtos;
+using DescagaCompronanteSRI.Models.Enums;
 using Microsoft.Playwright;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -81,7 +82,9 @@ public sealed class SriLoginService(ILogger<SriLoginService>? logger = null) : I
 
         if (await session.Page.QuerySelectorAsync(".kc-feedback-text") is { } err)
         {
-            ExtractionDiagnostics.Event(log, LogLevel.Warning, DiagnosticEvent.BrowserEvent, code: "credentialsRejected");
+            // The feedback text is only classified; it is never logged or stored.
+            session.LoginRejection = ClassifyFeedback(await err.TextContentAsync() ?? "");
+            ExtractionDiagnostics.Event(log, LogLevel.Warning, DiagnosticEvent.BrowserEvent, code: ExtractionDiagnostics.Name(session.LoginRejection.Value));
             return null;
         }
 
@@ -89,6 +92,11 @@ public sealed class SriLoginService(ILogger<SriLoginService>? logger = null) : I
         await session.CerrarModalAsync();
         return await ReadProfileAsync(session);
     }
+
+    internal static ExtractionErrorCode ClassifyFeedback(string text) =>
+        System.Text.RegularExpressions.Regex.IsMatch(text, "bloquead|locked|deshabilitad|inhabilitad|disabled", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? ExtractionErrorCode.AccountLocked
+        : System.Text.RegularExpressions.Regex.IsMatch(text, "inv[aá]lid|incorrect|err[oó]ne|no coincide", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? ExtractionErrorCode.CredentialsRejected
+        : ExtractionErrorCode.LoginFailed;
 
     internal static bool IsAuthorizationRedirect(string url)
     {

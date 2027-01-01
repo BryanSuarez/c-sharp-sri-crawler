@@ -58,6 +58,7 @@ public static class ExtractionLifecycle
         record.CancelledAt = record.FinishedAt = now;
         record.Stage = ExtractionStage.Finished;
         record.EncryptedPassword = null;
+        record.NextRetryAt = null;
         record.ExtractionStatus = await db.Results.AnyAsync(x => x.ExtractionId == record.Id && x.DownloadStatus == DocumentDownloadStatus.Downloaded, token)
             ? ExtractionStatus.Partial : ExtractionStatus.Failed;
         var pagination = ExtractionJobs.Deserialize<PaginationProgress>(record.PaginationJson);

@@ -416,6 +416,96 @@ public class ReceivedDocumentsServiceTests
         Assert.Contains(response.Errors, x => x.Code == ExtractionErrorCode.RowReadFailed && x.RowIndex == 0);
     }
 
+    [Fact]
+    public async Task LostSession_SignsInAgainAndDownloadsWhatWasMissing()
+    {
+        var scenario = new Scenario { RowCount = 4, SessionLostAtDownloads = [2] };
+        var progress = new ResumableProgress();
+        var result = await scenario.Service.RunAsync(Query(), progress, TestContext.Current.CancellationToken);
+        Assert.Equal(ExtractionStatus.Completed, result.Status);
+        Assert.Null(result.FailureCode); Assert.Null(result.Interruption);
+        Assert.Equal(2, scenario.Sessions);
+        Assert.Equal(4, progress.Saved.Count);
+        // Two files before the loss, the lost request and the two that were missing: nothing is downloaded twice.
+        Assert.Equal(5, scenario.DownloadCount); Assert.Equal(4, scenario.SaveCount);
+        Assert.Contains(progress.Errors, x => x.Code == ExtractionErrorCode.SessionExpired);
+        Assert.DoesNotContain(progress.Saved.Values, x => x.DownloadStatus == DocumentDownloadStatus.Failed);
+    }
+
+    [Fact]
+    public async Task LostSession_StopsAfterTheBoundedRenewalsAndKeepsConfirmedFiles()
+    {
+        var scenario = new Scenario { RowCount = 4, SessionLostAtDownloads = [1, 2, 3, 4, 5] };
+        var progress = new ResumableProgress();
+        var result = await scenario.Service.RunAsync(Query(), progress, TestContext.Current.CancellationToken);
+        Assert.Equal(1 + DescagaCompronanteSRI.Services.SriRetryPolicy.SessionRenewals, scenario.Sessions);
+        Assert.Equal(ExtractionStatus.Partial, result.Status);
+        Assert.Equal("sessionExpired", result.FailureCode);
+        Assert.Equal(ExtractionErrorCode.SessionExpired, result.Interruption);
+        Assert.Single(progress.Saved);
+    }
+
+    [Fact]
+    public async Task LostSessionDuringTheQuery_IsAlsoRenewed()
+    {
+        var scenario = new Scenario { RowCount = 1, QueryInterruptions = [ExtractionErrorCode.SessionExpired] };
+        var result = await scenario.Service.RunAsync(Query(), new ResumableProgress(), TestContext.Current.CancellationToken);
+        Assert.Equal(2, scenario.Sessions); Assert.Equal(ExtractionStatus.Completed, result.Status);
+    }
+
+    [Fact]
+    public async Task SilentLoss_IsSuspectedOnceAndNeverStopsTheRemainingDocuments()
+    {
+        var scenario = new Scenario { RowCount = 6, FailedKeys = [1, 2, 3] };
+        var progress = new ResumableProgress();
+        var result = await scenario.Service.RunAsync(Query(), progress, TestContext.Current.CancellationToken);
+        Assert.Equal(2, scenario.Sessions);
+        Assert.Equal(PaginationStatus.Completed, result.Pagination.Status);
+        Assert.Equal(3, result.DownloadedCount); Assert.Equal(3, result.FailedCount);
+        Assert.Equal(ExtractionStatus.Partial, result.Status); Assert.Null(result.Interruption);
+    }
+
+    [Fact]
+    public async Task DocumentsRejectedByValidation_DoNotSuggestALostSession()
+    {
+        var scenario = new Scenario { RowCount = 5, InvalidContent = true };
+        var result = await scenario.Service.RunAsync(Query(), new ResumableProgress(), TestContext.Current.CancellationToken);
+        Assert.Equal(1, scenario.Sessions); Assert.Equal(5, scenario.DownloadCount); Assert.Equal(5, result.FailedCount);
+    }
+
+    [Theory]
+    [InlineData(ExtractionErrorCode.CredentialsRejected, "credentialsRejected")]
+    [InlineData(ExtractionErrorCode.AccountLocked, "accountLocked")]
+    [InlineData(null, "loginFailed")]
+    public async Task RejectedLogin_ReportsItsReasonAndIsNotRepeated(ExtractionErrorCode? rejection, string code)
+    {
+        var scenario = new Scenario { FailureStage = "login", LoginRejection = rejection };
+        var result = await scenario.Service.RunAsync(Query(), new ResumableProgress(), TestContext.Current.CancellationToken);
+        Assert.Equal(1, scenario.Sessions); Assert.Equal(code, result.FailureCode); Assert.Null(result.Interruption);
+    }
+
+    [Fact]
+    public async Task Captcha_IsReportedWithoutOpeningMoreSessions()
+    {
+        var scenario = new Scenario { QueryInterruptions = [ExtractionErrorCode.CaptchaRejected] };
+        var result = await scenario.Service.RunAsync(Query(), new ResumableProgress(), TestContext.Current.CancellationToken);
+        Assert.Equal(1, scenario.Sessions); Assert.Equal("captchaRejected", result.FailureCode);
+        Assert.Equal(ExtractionErrorCode.CaptchaRejected, result.Interruption); Assert.Equal(0, scenario.DownloadCount);
+    }
+
+    private sealed class ResumableProgress : IExtractionProgress
+    {
+        public Dictionary<string, ReceivedDocumentResponse> Saved { get; } = [];
+        public List<ExtractionError> Errors { get; } = [];
+        public Task StageAsync(ExtractionStage stage, CancellationToken token) => Task.CompletedTask;
+        public Task<ReceivedDocumentResponse?> FindSavedAsync(string key, int page, int row, CancellationToken token) =>
+            Task.FromResult(Saved.TryGetValue(key, out var saved) && saved.DownloadStatus == DocumentDownloadStatus.Downloaded ? saved : null);
+        public Task SaveAsync(ReceivedDocumentResponse document, CancellationToken token)
+        { Saved[document.Metadata!.AuthorizationNumber] = document; return Task.CompletedTask; }
+        public Task CheckpointAsync(ReceivedDocumentsResponse response, CancellationToken token)
+        { Errors.AddRange(response.Errors); response.Errors.Clear(); return Task.CompletedTask; }
+    }
+
     private sealed class StreamingProgress : IExtractionProgress
     {
         public bool Fail { get; init; }
@@ -453,6 +543,11 @@ public class ReceivedDocumentsServiceTests
         public int Moves { get; private set; }
         public int RowCount { get; init; } = 1;
         public int? FailedReadRow { get; init; }
+        public int Sessions { get; private set; }
+        public int[] SessionLostAtDownloads { get; init; } = [];
+        public int[] FailedKeys { get; init; } = [];
+        public ExtractionErrorCode[] QueryInterruptions { get; init; } = [];
+        public ExtractionErrorCode? LoginRejection { get; init; }
         public int? FailedDownloadRow { get; init; }
         public string? FailureStage { get; init; }
         public bool ThrowOnSave { get; init; }
@@ -471,12 +566,14 @@ public class ReceivedDocumentsServiceTests
         public FakeSession Session { get; private set; } = null!;
         public ReceivedDocumentsService Service => new(this, this, this, StorageOverride ?? this,
             NullLogger<ReceivedDocumentsService>.Instance, Options.Create(new ReceivedDocumentsPaginationOptions { MaxPages = MaxPages }), ValidatorOverride ?? this);
-        public IReceivedDocumentsSession Create() => Session = new FakeSession(FailureStage == "login");
+        public IReceivedDocumentsSession Create() { Sessions++; return Session = new FakeSession(FailureStage == "login", LoginRejection); }
 
         public Task<bool> OpenAsync(IReceivedDocumentsSession session) =>
             ThrowOnOpen ? throw new InvalidOperationException("secret") : Task.FromResult(FailureStage != "portal");
         public Task<OperationResult<ReceivedDocumentsPageSnapshot>> QueryAsync(IReceivedDocumentsSession session, ReceivedDocumentsQuery query) =>
-            Task.FromResult(FailureStage == "query"
+            Task.FromResult(Sessions <= QueryInterruptions.Length
+                ? OperationResult<ReceivedDocumentsPageSnapshot>.Failure(QueryInterruptions[Sessions - 1], "Interrupted.")
+                : FailureStage == "query"
                 ? OperationResult<ReceivedDocumentsPageSnapshot>.Failure(ExtractionErrorCode.QueryFailed, "Query failed.")
                 : OperationResult<ReceivedDocumentsPageSnapshot>.Success(Pages?[0] ?? new(1, false, RowCount,
                     Enumerable.Range(0, RowCount).Select(index => new ReceivedDocumentRowSnapshot(index,
@@ -499,6 +596,10 @@ public class ReceivedDocumentsServiceTests
             IReceivedDocumentsSession session, ReceivedDocumentReference document, DownloadFormat format, CancellationToken token = default)
         {
             var rowIndex = DownloadCount++;
+            if (SessionLostAtDownloads.Contains(rowIndex))
+                return Task.FromResult(OperationResult<DocumentContent>.Failure(ExtractionErrorCode.SessionExpired, "Session lost."));
+            if (FailedKeys.Any(x => document.Metadata.AuthorizationNumber == x.ToString().PadLeft(49, '0')))
+                return Task.FromResult(OperationResult<DocumentContent>.Failure(ExtractionErrorCode.DownloadFailed, "Download failed."));
             if (FailedDownloadRow == rowIndex)
                 return Task.FromResult(OperationResult<DocumentContent>.Failure(ExtractionErrorCode.DownloadFailed, "Download failed."));
             var bytes = Encoding.UTF8.GetBytes(format == DownloadFormat.Xml
@@ -535,8 +636,9 @@ public class ReceivedDocumentsServiceTests
             throw new NotSupportedException();
     }
 
-    private sealed class FakeSession(bool failLogin) : IReceivedDocumentsSession
+    private sealed class FakeSession(bool failLogin, ExtractionErrorCode? rejection = null) : IReceivedDocumentsSession
     {
+        public ExtractionErrorCode? LoginRejection => rejection;
         public bool Disposed { get; private set; }
         public IPage Page => throw new NotSupportedException("No browser is required.");
         public Task<SriUserProfile?> LoginAsync(ReceivedDocumentsQuery query) => Task.FromResult<SriUserProfile?>(

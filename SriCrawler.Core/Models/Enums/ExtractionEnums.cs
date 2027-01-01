@@ -19,7 +19,8 @@ public enum ExtractionErrorCode
     PaginationNavigationFailed, RepeatedPage, DuplicateDocument, PaginationStateUnknown,
     PaginationInconsistent, PaginationLimitReached,
     InvalidMetadata, InvalidDocument, UnsupportedDocumentVersion, ValidationFailed, DocumentIdentityMismatch, InputTooLarge, StorageVerificationFailed, ExtractionCancelled,
-    SelectedDocumentNotFound, SelectedDocumentNotReached, StoredRetryFileUnavailable
+    SelectedDocumentNotFound, SelectedDocumentNotReached, StoredRetryFileUnavailable,
+    CredentialsRejected, AccountLocked, CaptchaRejected, SessionExpired, PortalUnavailable, ExtractionStalled
 }
 
 [JsonConverter(typeof(ApiEnumConverter<PaginationStatus>))]

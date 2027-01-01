@@ -15,8 +15,14 @@ public sealed class PersistentExtractionProgress(IDbContextFactory<CrawlerDbCont
     ISriDocumentJsonParser parser, IDocumentStorage storage, Guid extractionId, Guid attemptId,
     ReceivedDocumentsQuery query, IDocumentValidator validator, Microsoft.Extensions.Options.IOptions<DocumentValidationOptions> validationOptions, IDocumentReuseResolver? reuseResolver = null) : IExtractionProgress
 {
+    private long lastActivity = Environment.TickCount64;
+    /// <summary>Time since the run last reported something: a stage, a page, a document or a checkpoint.</summary>
+    public TimeSpan Idle => TimeSpan.FromMilliseconds(Environment.TickCount64 - Interlocked.Read(ref lastActivity));
+    private void Touch() => Interlocked.Exchange(ref lastActivity, Environment.TickCount64);
+
     public async Task StageAsync(ExtractionStage stage, CancellationToken token)
     {
+        Touch();
         ExtractionDiagnostics.Current?.SetStage(stage);
         await using var db = await factory.CreateDbContextAsync(token);
         var updated = await db.Extractions.Where(x => x.Id == extractionId && x.ActiveAttemptId == attemptId && x.JobStatus == JobStatus.Running)
@@ -28,7 +34,7 @@ public sealed class PersistentExtractionProgress(IDbContextFactory<CrawlerDbCont
     }
     private readonly IDocumentReuseResolver reuse = reuseResolver ?? new DocumentReuseResolver(factory, storage, validator, validationOptions);
 
-    public Task PreparePageAsync(IReadOnlyList<string> keys, CancellationToken token) => reuse.PreparePageAsync(query, keys, token);
+    public Task PreparePageAsync(IReadOnlyList<string> keys, CancellationToken token) { Touch(); return reuse.PreparePageAsync(query, keys, token); }
 
     public async Task<ReceivedDocumentResponse?> FindSavedAsync(string key, int page, int row, CancellationToken token)
     {
@@ -67,6 +73,7 @@ public sealed class PersistentExtractionProgress(IDbContextFactory<CrawlerDbCont
 
     public async Task SaveAsync(ReceivedDocumentResponse result, CancellationToken token)
     {
+        Touch();
         if (result.DownloadStatus == DocumentDownloadStatus.Downloaded &&
             (result.Validation.Status != DocumentValidationStatus.Valid || result.StorageStatus != DocumentStorageStatus.Stored || result.Storage is null))
             throw new InvalidOperationException("A downloaded document requires validation and confirmed storage.");
@@ -176,8 +183,11 @@ public sealed class PersistentExtractionProgress(IDbContextFactory<CrawlerDbCont
         file.Sha256 = validation.Sha256;
         file.SizeBytes = validation.SizeBytes;
     }
-    public Task CheckpointAsync(ReceivedDocumentsResponse response, CancellationToken token) =>
-        ExtractionDiagnostics.MeasureAsync(DiagnosticOperation.Persistence, () => CheckpointCoreAsync(response, token));
+    public Task CheckpointAsync(ReceivedDocumentsResponse response, CancellationToken token)
+    {
+        Touch();
+        return ExtractionDiagnostics.MeasureAsync(DiagnosticOperation.Persistence, () => CheckpointCoreAsync(response, token));
+    }
     private async Task CheckpointCoreAsync(ReceivedDocumentsResponse response, CancellationToken token)
     {
         await using var db = await factory.CreateDbContextAsync(token);

@@ -173,7 +173,8 @@ public sealed partial class ExtractionJobs(CrawlerDbContext db, CredentialCipher
         var saved = counts?.Saved ?? 0;
         return new(e.Id, e.CompanyId, e.TaxpayerId, e.JobStatus, e.ExtractionStatus, e.Stage, e.AttemptCount,
             e.CreatedAt, e.StartedAt, e.FinishedAt, e.LastActivityAt, count, saved, count - saved,
-            counts?.ConversionFailed ?? 0, counts?.Unsupported ?? 0, Deserialize<PaginationProgress>(e.PaginationJson), counts?.ValidationIssues ?? 0, counts?.MetadataIssues ?? 0, saved - (counts?.Reused ?? 0), counts?.Reused ?? 0, await AttemptDiagnosticsStore.SummaryAsync(db, e, token), e.CancellationRequestedAt, e.CancelledAt, e.SourceExtractionId is Guid parent ? new SelectedRetryInfo(parent, e.RetryMode!.Value, Deserialize<long[]>(e.RetrySelectionJson!).Length) : null);
+            counts?.ConversionFailed ?? 0, counts?.Unsupported ?? 0, Deserialize<PaginationProgress>(e.PaginationJson), counts?.ValidationIssues ?? 0, counts?.MetadataIssues ?? 0, saved - (counts?.Reused ?? 0), counts?.Reused ?? 0, await AttemptDiagnosticsStore.SummaryAsync(db, e, token), e.CancellationRequestedAt, e.CancelledAt, e.SourceExtractionId is Guid parent ? new SelectedRetryInfo(parent, e.RetryMode!.Value, Deserialize<long[]>(e.RetrySelectionJson!).Length) : null,
+            e.FailureCode, ExtractionFailures.Describe(e.FailureCode), e.NextRetryAt);
     }
     public async Task<CursorPage<ExtractionAttemptSummary>?> AttemptsAsync(Guid id, string companyId, long cursor, int limit, CancellationToken token)
     {
@@ -236,7 +237,7 @@ public sealed partial class ExtractionJobs(CrawlerDbContext db, CredentialCipher
             JobStatus = e.JobStatus, CancellationRequestedAt = e.CancellationRequestedAt, CancelledAt = e.CancelledAt,
             TaxpayerId = e.TaxpayerId, BusinessName = e.BusinessName, QuerySucceeded = e.QuerySucceeded,
             Timings = await AttemptDiagnosticsStore.SummaryAsync(db, e, token),
-            Status = e.ExtractionStatus ?? ExtractionStatus.Failed };
+            Status = e.ExtractionStatus ?? ExtractionStatus.Failed, FailureCode = e.FailureCode };
         var progress = Deserialize<PaginationProgress>(e.PaginationJson);
         result.Pagination.Status = progress.Status;
         result.Pagination.PagesProcessed = progress.PagesProcessed;

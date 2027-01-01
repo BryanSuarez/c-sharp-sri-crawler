@@ -14,6 +14,7 @@ internal sealed class ReceivedDocumentsPortalAction : IDisposable
     public bool ResponseCompleted { get; private set; }
     public bool HasPendingRequest => !pending.IsEmpty;
     public bool ResponseFailed { get; private set; }
+    public bool SessionLost { get; private set; }
 
     public ReceivedDocumentsPortalAction(IPage page, string source)
     {
@@ -56,6 +57,7 @@ internal sealed class ReceivedDocumentsPortalAction : IDisposable
                 continue;
             }
             var body = await response.TextAsync();
+            if (SriSessionState.IsLost(body)) { SessionLost = ResponseFailed = true; continue; }
             if (System.Text.RegularExpressions.Regex.IsMatch(body, @"<(?:error|redirect)(?:\s|>)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 ResponseFailed = true;
             else ResponseCompleted = true;

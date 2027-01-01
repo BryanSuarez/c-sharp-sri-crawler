@@ -98,6 +98,8 @@ GET /api/received-documents/extractions/{id}/documents/{documentId}?companyId=ac
 GET /api/received-documents/extractions/{id}/errors?companyId=acme&limit=100
 ```
 
+`failureCode`, `failureMessage` and `nextRetryAt` explain a failed or waiting extraction. See [extraction reliability](EXTRACTION_RELIABILITY.md).
+
 Cursors are stable result IDs; default limit is 100 and maximum is 500. The listing includes access keys but excludes large parsed payloads. Detail includes `documentJson`, conversion status and parser/version/hash information. `documentId` in these routes is the extraction-result ID, including unreadable rows. Summary never contains the complete list of documents or errors.
 
 All routes require a company credential in required mode and check company ownership. Use the existing `XApiKey` header; explicit local-development mode retains unauthenticated testing. See [company access](COMPANY_API_ACCESS.md) for credentials, migration and protected file downloads.

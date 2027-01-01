@@ -20,6 +20,8 @@ public sealed class ReceivedDocumentResponse
     /// <summary>Filled only when reading a finished extraction. Conversions are stored once, outside this snapshot.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public System.Text.Json.JsonElement? DocumentJson { get; set; }
+    /// <summary>SRI answered without a document, as opposed to a received document that was rejected afterwards.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool NotDelivered { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string? XmlHash { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string? SourceXml { get; set; }
     [System.Text.Json.Serialization.JsonObjectCreationHandling(System.Text.Json.Serialization.JsonObjectCreationHandling.Populate)]

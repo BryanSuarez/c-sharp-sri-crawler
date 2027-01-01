@@ -103,11 +103,12 @@ public sealed class ReceivedDocumentsPage(ILogger<ReceivedDocumentsPage> logger,
                 if (attempt > 1)
                 {
                     ExtractionDiagnostics.Event(logger, LogLevel.Warning, DiagnosticEvent.TransportRetry, code: captcha ? "captchaRetry" : "portalTransitionRetry", detail: attempt);
-                    await Task.Delay(captcha ? SriRetryPolicy.CaptchaBackoff(attempt - 1)
+                    await Task.Delay(captcha ? TimeSpan.FromMilliseconds(options.Value.CaptchaRetryDelayMilliseconds * (attempt - 1))
                         : TimeSpan.FromMilliseconds(options.Value.RetryDelayMilliseconds * (attempt - 1)));
                 }
                 var timer = Stopwatch.StartNew();
                 await action.RefreshAsync();
+                if (action.SessionLost) return SessionLost();
                 var state = await page.EvaluateAsync<JsonElement>(ReceivedDocumentsDom.ReadState);
                 if (clicked && IsUpdated(state, action))
                 {
@@ -129,6 +130,7 @@ public sealed class ReceivedDocumentsPage(ILogger<ReceivedDocumentsPage> logger,
                 while (timer.ElapsedMilliseconds < options.Value.TransitionTimeoutMilliseconds)
                 {
                     await action.RefreshAsync();
+                    if (action.SessionLost) return SessionLost();
                     state = await page.EvaluateAsync<JsonElement>(ReceivedDocumentsDom.ReadState);
                     if (IsUpdated(state, action))
                     {
@@ -145,12 +147,15 @@ public sealed class ReceivedDocumentsPage(ILogger<ReceivedDocumentsPage> logger,
                     action.ResponseCompleted, action.ResponseFailed, action.HasPendingRequest, IsCaptcha(state),
                     state.GetProperty("revision").GetInt32(), state.GetProperty("messageRevision").GetInt32()));
             }
-            return Failure(code, captcha ? "SRI CAPTCHA validation failed after the query retries." : "The portal response and expected table transition could not be confirmed.");
+            return captcha ? Failure(ExtractionErrorCode.CaptchaRejected, "SRI CAPTCHA validation failed after the query retries.")
+                : await SriSessionState.IsLostAsync(page) ? SessionLost()
+                : Failure(code, "The portal response and expected table transition could not be confirmed.");
         }
         catch (Exception exception)
         {
             ExtractionDiagnostics.Event(logger, LogLevel.Warning, DiagnosticEvent.TransportRetry, code: "portalActionFailed", errorType: exception.GetType().Name);
-            return Failure(code, "The portal table transition could not be completed.");
+            return action.SessionLost || await SriSessionState.IsLostAsync(page) ? SessionLost()
+                : Failure(code, "The portal table transition could not be completed.");
         }
         finally
         {
@@ -170,6 +175,8 @@ public sealed class ReceivedDocumentsPage(ILogger<ReceivedDocumentsPage> logger,
     private static int? PageNumber(JsonElement state) => NullableInt(state, "page");
     private static int? NullableInt(JsonElement state, string name) =>
         state.GetProperty(name).ValueKind == JsonValueKind.Number ? state.GetProperty(name).GetInt32() : null;
+    private static OperationResult<ReceivedDocumentsPageSnapshot> SessionLost() =>
+        Failure(ExtractionErrorCode.SessionExpired, "The SRI session ended during the query.");
     private static OperationResult<ReceivedDocumentsPageSnapshot> Failure(ExtractionErrorCode code, string message) =>
         OperationResult<ReceivedDocumentsPageSnapshot>.Failure(code, message);
 
