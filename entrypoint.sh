@@ -16,6 +16,11 @@ forward_shutdown() {
     fi
 }
 trap cleanup EXIT
+# Commands show only their own messages. Startup details appear if the container could not get ready.
+if [ "$#" -gt 0 ]; then
+    exec 3>&1 4>&2 >/tmp/entrypoint-startup.log 2>&1
+    trap 'cat /tmp/entrypoint-startup.log >&4; cleanup' EXIT
+fi
 trap forward_shutdown TERM INT
 
 echo "[Entrypoint] Starting services..."
@@ -65,6 +70,15 @@ else
 fi
 
 # Forward Docker shutdown to .NET and let it finish before cleaning Xvfb.
+# A command such as --extract talks to the person who runs it, so it keeps the terminal in the foreground.
+if [ "$#" -gt 0 ]; then
+    exec 1>&3 2>&4
+    trap cleanup EXIT
+    set +e
+    dotnet "/app/${CRAWLER_ASSEMBLY:-DescagaCompronanteSRI.dll}" "$@"
+    exit $?
+fi
+
 echo "[Entrypoint] Starting .NET application..."
 dotnet "/app/${CRAWLER_ASSEMBLY:-DescagaCompronanteSRI.dll}" &
 APP_PID=$!

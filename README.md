@@ -646,7 +646,7 @@ Consulta [los formatos, estados, límites y pasos de migración](RECEIVED_DOCUME
 
 La [reutilización entre consultas y el guardado local atómico](DOCUMENT_REUSE.md) evitan descargas repetidas, mantienen los metadatos actuales y agregan `newlyDownloadedCount`, `reusedCount` y `acquisitionSource`.
 
-[EXTRACTION_RELIABILITY.md](EXTRACTION_RELIABILITY.md) explica los motivos de fallo (`failureCode`), la espera tras un CAPTCHA, la renovación de sesión y los límites de tiempo.
+[EXTRACTION_RELIABILITY.md](EXTRACTION_RELIABILITY.md) explica los motivos de fallo (`failureCode`), la espera tras un CAPTCHA, la renovación de sesión, los límites de tiempo y el **comando de emergencia** para extraer sin la cola.
 
 El [checklist de mejoras](IMPROVEMENT_CHECKLIST.md) conserva los 14 puntos originales, su estado y el siguiente bloque recomendado.
 

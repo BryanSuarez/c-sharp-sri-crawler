@@ -6,7 +6,8 @@ namespace DescagaCompronanteSRI.Validation;
 
 public sealed class DocumentValidator(IEnumerable<IDocumentFormatValidator> validators) : IDocumentValidator
 {
-    public const string CurrentVersion = "1";
+    // Increase it when a rule changes, so stored evidence is checked again the next time a file is reused.
+    public const string CurrentVersion = "2";
     public string Version => CurrentVersion;
     private readonly IReadOnlyDictionary<DownloadFormat, IDocumentFormatValidator> formats = validators.ToDictionary(x => x.Format);
     public Task<DocumentValidationResult> ValidateAsync(DocumentContent content, DocumentType type, string accessKey, CancellationToken token = default) =>

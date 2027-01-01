@@ -90,7 +90,7 @@ public sealed class PostgresJobTests
         Metadata = new() { AuthorizationNumber = key }, DownloadFormat = format,
         DownloadStatus = DocumentDownloadStatus.Downloaded,
         StorageStatus = DocumentStorageStatus.Stored,
-        Validation = new() { Status = DocumentValidationStatus.Valid, ValidatorVersion = "1", Sha256 = "fixture-hash", SizeBytes = 7 },
+        Validation = new() { Status = DocumentValidationStatus.Valid, ValidatorVersion = DocumentValidator.CurrentVersion, Sha256 = "fixture-hash", SizeBytes = 7 },
         Storage = new(StorageProvider.Local, null, "test/key.xml") { Revision = "fixture-revision" }, SourceXml = "fixture", XmlHash = "fixture-hash"
     };
 

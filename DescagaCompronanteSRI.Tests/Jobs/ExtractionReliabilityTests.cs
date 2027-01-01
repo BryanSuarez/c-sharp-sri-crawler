@@ -128,6 +128,66 @@ public sealed class ExtractionReliabilityTests
         Assert.Equal(3, runner.Calls); Assert.Equal(JobStatus.Failed, status.JobStatus); Assert.Contains("did not answer", status.FailureMessage);
     }
 
+    private static DirectExtraction Direct(Fixture f, IReceivedExtractionRunner runner) => new(
+        f.Services.GetRequiredService<IDbContextFactory<CrawlerDbContext>>(), f.Worker(runner)) { RetryDelay = TimeSpan.FromMilliseconds(20) };
+
+    [PostgresFact]
+    public async Task DirectExecution_FinishesWithoutTheQueueAndIsNotPublishedLater()
+    {
+        await using var f = await Fixture.CreateAsync(); f.Queue.Fail = true;
+        var job = await f.Accept(Query()); var runner = new ScriptedRunner(ScriptedRunner.Success);
+        Assert.Equal(DirectOutcome.Finished, await Direct(f, runner).RunAsync(job.ExtractionId, default));
+        Assert.Equal(ExtractionStatus.NoDocuments, (await Status(f, job)).ExtractionStatus);
+        f.Queue.Fail = false; await f.Dispatch(); Assert.Empty(f.Queue.Ids);
+        Assert.Equal(DirectOutcome.AlreadyFinished, await Direct(f, runner).RunAsync(job.ExtractionId, default));
+        Assert.Equal(DirectOutcome.NotFound, await Direct(f, runner).RunAsync(Guid.NewGuid(), default));
+        Assert.Equal(1, runner.Calls);
+    }
+
+    [PostgresFact]
+    public async Task DirectExecution_ContinuesWorkAbandonedByAStoppedWorker()
+    {
+        await using var f = await Fixture.CreateAsync(); var job = await f.Accept(Query()); await f.Dispatch();
+        var abandoned = Guid.NewGuid();
+        await using (var db = f.Db())
+        {
+            db.Attempts.Add(new() { Id = abandoned, ExtractionId = job.ExtractionId, Number = 1, StartedAt = DateTimeOffset.UtcNow.AddMinutes(-30) }); await db.SaveChangesAsync();
+            await db.Extractions.ExecuteUpdateAsync(s => s.SetProperty(x => x.JobStatus, JobStatus.Running).SetProperty(x => x.ActiveAttemptId, abandoned).SetProperty(x => x.AttemptCount, 1));
+        }
+        Assert.Equal(DirectOutcome.Finished, await Direct(f, new ScriptedRunner(ScriptedRunner.Success)).RunAsync(job.ExtractionId, default));
+        var status = await Status(f, job); Assert.Equal(2, status.Attempts); Assert.Equal(JobStatus.Completed, status.JobStatus);
+    }
+
+    [PostgresFact]
+    public async Task DirectExecution_NeverOpensASecondSessionForTheSameAccount()
+    {
+        await using var f = await Fixture.CreateAsync(); var job = await f.Accept(Query()); var runner = new ScriptedRunner(ScriptedRunner.Success);
+        await using (var other = new Npgsql.NpgsqlConnection(f.Connection))
+        {
+            await other.OpenAsync(); Assert.True(await ExtractionLifecycle.TryLockTaxpayerAsync(other, job.TaxpayerId, default));
+            Assert.Equal(DirectOutcome.Busy, await Direct(f, runner).RunAsync(job.ExtractionId, default)); Assert.Equal(0, runner.Calls);
+            await using var release = new Npgsql.NpgsqlCommand("SELECT pg_advisory_unlock_all()", other); await release.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(DirectOutcome.Finished, await Direct(f, runner).RunAsync(job.ExtractionId, default));
+    }
+
+    [PostgresFact]
+    public async Task DirectExecution_RepeatsShortFailuresAndRespectsTheCaptchaWait()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var down = await f.Accept(Query()); var calls = 0;
+        var recovering = new ScriptedRunner((query, token) => ++calls < 3 ? ScriptedRunner.PortalDown(query, token) : ScriptedRunner.Success(query, token));
+        Assert.Equal(DirectOutcome.Finished, await Direct(f, recovering).RunAsync(down.ExtractionId, default));
+        Assert.Equal(3, (await Status(f, down)).Attempts);
+
+        var job = await f.Accept(Query("reliable-b", "1790099999001")); var captcha = new ScriptedRunner(ScriptedRunner.Captcha);
+        Assert.Equal(DirectOutcome.Waiting, await Direct(f, captcha).RunAsync(job.ExtractionId, default));
+        Assert.Equal(DirectOutcome.Waiting, await Direct(f, captcha).RunAsync(job.ExtractionId, default));
+        Assert.Equal(1, captcha.Calls);
+        // The normal worker takes it from there.
+        var published = f.Queue.Ids.Count; await EndWait(f, job.ExtractionId); await f.Dispatch(); Assert.Equal(published + 1, f.Queue.Ids.Count);
+    }
+
     [PostgresFact]
     public async Task AdditiveMigration_KeepsEarlierExtractionsWithoutInventingReasons()
     {

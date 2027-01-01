@@ -131,6 +131,17 @@ public sealed class DocumentValidatorTests
         await using var unsafeEnvelope = DocumentParserTestsContent(xml, "<!DOCTYPE autorizacion>" + envelope);
         Assert.Equal(DocumentValidationStatus.Invalid, (await Validator().ValidateAsync(unsafeEnvelope, DocumentType.Invoice, key)).Status);
     }
+    [Theory]
+    [InlineData("OBLIGADO A LLEVAR CONTABILIDAD{0}FECHA Y HORA DE AUTORIZACION")]
+    [InlineData("{0} Documento modificado: 2222222222222222222222222222222222222222222222222")]
+    public async Task Pdf_VerifiesItsKeyEvenWhenTheLabelIsNotNextToIt(string layout)
+    {
+        var key = new string('1', 49);
+        await using var content = new DocumentContent(new MemoryStream(Pdf(text: string.Format(layout, key))), DownloadFormat.Pdf);
+        var result = await Validator().ValidateAsync(content, DocumentType.Invoice, key);
+        Assert.Equal(DocumentValidationStatus.Valid, result.Status); Assert.Equal(DocumentIdentityStatus.Verified, result.IdentityStatus);
+        Assert.Contains("accessKey", result.Checks);
+    }
     internal static byte[] Pdf(int pages = 1, string? text = null)
     {
         using var builder = new PdfDocumentBuilder();
