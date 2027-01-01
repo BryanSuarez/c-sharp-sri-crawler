@@ -26,8 +26,7 @@ public sealed class PersistentExtractionProgress(IDbContextFactory<CrawlerDbCont
         if (ExtractionDiagnostics.Current is { } diagnostics)
             await AttemptDiagnosticsStore.SaveAsync(db, extractionId, attemptId, diagnostics.Snapshot(), token);
     }
-    private readonly IDocumentReuseResolver reuse = reuseResolver ?? new DocumentReuseResolver(factory, storage, validator, validationOptions,
-        new DescagaCompronanteSRI.Services.ReceivedDocuments.DocumentParser());
+    private readonly IDocumentReuseResolver reuse = reuseResolver ?? new DocumentReuseResolver(factory, storage, validator, validationOptions);
 
     public Task PreparePageAsync(IReadOnlyList<string> keys, CancellationToken token) => reuse.PreparePageAsync(query, keys, token);
 

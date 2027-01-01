@@ -107,7 +107,7 @@ public sealed class DocumentValidatorTests
             """;
         xml = xml.Replace("</factura>", signature + "</factura>");
         var envelope = $"<autorizacion><numeroAutorizacion>{key}</numeroAutorizacion><comprobante><![CDATA[{xml}]]></comprobante></autorizacion>";
-        var extracted = new DocumentParser().ExtractXml(envelope);
+        var extracted = XmlDocumentDownloadStrategy.ExtractXml(envelope);
         Assert.True(extracted.IsSuccess); Assert.Equal(xml, extracted.Value);
         await using var content = DocumentParserTestsContent(xml, envelope);
         Assert.Equal(DocumentValidationStatus.Valid, (await Validator().ValidateAsync(content, DocumentType.Invoice, key)).Status);
@@ -173,7 +173,7 @@ public sealed class DocumentValidatorTests
     {
         var xml = Fixture().Replace("\n", "\r\n");
         var envelope = $"<autorizacion><comprobante><![CDATA[{xml}]]></comprobante></autorizacion>";
-        Assert.Equal(xml, new DocumentParser().ExtractXml(envelope).Value);
+        Assert.Equal(xml, XmlDocumentDownloadStrategy.ExtractXml(envelope).Value);
     }
     [Fact]
     public async Task Pdf_RelatedDocumentKeysDoNotIdentifyTheCurrentRide()

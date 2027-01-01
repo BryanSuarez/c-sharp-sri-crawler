@@ -15,7 +15,6 @@ public sealed partial class ExtractionWorker
         var response = new ReceivedDocumentsResponse { CompanyId = record.CompanyId, TaxpayerId = record.TaxpayerId,
             BusinessName = record.BusinessName, QuerySucceeded = true, AccumulateDocuments = false };
         await progress.StageAsync(ExtractionStage.Processing, token);
-        var legacyParsingFailed = false;
         foreach (var id in ids)
         {
             token.ThrowIfCancellationRequested();
@@ -33,7 +32,6 @@ public sealed partial class ExtractionWorker
                     "No readable, validated XML is available for parsing. Request a download separately.", original.RowIndex, original.PageNumber));
                 await progress.SaveAsync(result, token);
             }
-            legacyParsingFailed |= result.ParseStatus == DocumentParseStatus.Failed;
             response.ProcessedCount++;
             if (result.DownloadStatus == DocumentDownloadStatus.Downloaded) { response.SavedCount++; response.ReusedFiles++; }
             result.SourceXml = null;
@@ -41,7 +39,7 @@ public sealed partial class ExtractionWorker
         }
         await using var completion = await factory.CreateDbContextAsync(token);
         var jsonFailed = await completion.Results.AnyAsync(x => x.ExtractionId == record.Id && x.JsonStatus != DocumentParseStatus.Parsed, token);
-        response.Status = response.FailedCount == 0 && !legacyParsingFailed && !jsonFailed ? ExtractionStatus.Completed : response.SavedCount > 0 ? ExtractionStatus.Partial : ExtractionStatus.Failed;
+        response.Status = response.FailedCount == 0 && !jsonFailed ? ExtractionStatus.Completed : response.SavedCount > 0 ? ExtractionStatus.Partial : ExtractionStatus.Failed;
         return response;
     }
 

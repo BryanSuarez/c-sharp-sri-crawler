@@ -196,7 +196,7 @@ public sealed partial class ExtractionJobs(CrawlerDbContext db, CredentialCipher
             return JsonSerializer.SerializeToElement(new
             {
                 documentId = x.Id, e.CompanyId, e.TaxpayerId, response.PageNumber, response.RowIndex,
-                response.Metadata, response.DownloadFormat, response.DownloadStatus, response.AcquisitionSource, response.ParseStatus,
+                response.Metadata, response.DownloadFormat, response.DownloadStatus, response.AcquisitionSource,
                 jsonParseStatus = x.JsonStatus, response.Validation, response.StorageStatus, response.MetadataParseStatus, response.Storage, response.FilePath, response.Errors
             }, Json);
         }).ToList();
@@ -242,8 +242,17 @@ public sealed partial class ExtractionJobs(CrawlerDbContext db, CredentialCipher
         result.Pagination.PagesProcessed = progress.PagesProcessed;
         result.Pagination.ReportedTotalCount = progress.ReportedTotalCount;
         result.Pagination.DuplicateCount = progress.DuplicateCount;
-        foreach (var row in await CurrentResults(e).OrderBy(x => x.Id).ToListAsync(token))
-            result.Documents.Add(Deserialize<ReceivedDocumentResponse>(row.ResponseJson));
+        var rows = await (from row in CurrentResults(e)
+            join conversion in db.Conversions.AsNoTracking() on row.ConversionId equals conversion.Id into conversions
+            from conversion in conversions.DefaultIfEmpty()
+            orderby row.Id
+            select new { row.ResponseJson, DocumentJson = conversion == null ? null : conversion.DocumentJson }).ToListAsync(token);
+        foreach (var row in rows)
+        {
+            var document = Deserialize<ReceivedDocumentResponse>(row.ResponseJson);
+            document.DocumentJson = row.DocumentJson is null ? null : JsonDocument.Parse(row.DocumentJson).RootElement.Clone();
+            result.Documents.Add(document);
+        }
         foreach (var row in await db.Failures.AsNoTracking().Where(x => x.ExtractionId == id && x.AttemptId == e.ActiveAttemptId).OrderBy(x => x.Id).ToListAsync(token))
         {
             try { result.Errors.Add(Deserialize<ExtractionError>(row.ErrorJson)); }

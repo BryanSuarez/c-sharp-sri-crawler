@@ -88,10 +88,10 @@ public sealed class PostgresJobTests
     private static ReceivedDocumentResponse Document(string key, DownloadFormat format = DownloadFormat.Xml) => new()
     {
         Metadata = new() { AuthorizationNumber = key }, DownloadFormat = format,
-        DownloadStatus = DocumentDownloadStatus.Downloaded, ParseStatus = format == DownloadFormat.Xml ? DocumentParseStatus.Parsed : DocumentParseStatus.NotApplicable,
+        DownloadStatus = DocumentDownloadStatus.Downloaded,
         StorageStatus = DocumentStorageStatus.Stored,
         Validation = new() { Status = DocumentValidationStatus.Valid, ValidatorVersion = "1", Sha256 = "fixture-hash", SizeBytes = 7 },
-        ParsedDocument = new { receipt = key }, Storage = new(StorageProvider.Local, null, "test/key.xml") { Revision = "fixture-revision" }, SourceXml = "fixture", XmlHash = "fixture-hash"
+        Storage = new(StorageProvider.Local, null, "test/key.xml") { Revision = "fixture-revision" }, SourceXml = "fixture", XmlHash = "fixture-hash"
     };
 
     [PostgresFact]
@@ -128,6 +128,28 @@ public sealed class PostgresJobTests
         var listed = await jobs.DocumentsAsync(run.Id, query.CompanyId, 0, 100, default);
         Assert.Equal("valid", listed!.Items[0].GetProperty("validation").GetProperty("status").GetString());
         Assert.Equal("partial", listed.Items[0].GetProperty("metadataParseStatus").GetString());
+    }
+    [PostgresFact]
+    public async Task ParsedXml_IsStoredOnceAndReturnedByDetailAndSynchronousResult()
+    {
+        await using var provider = await Provider(new StubParser());
+        var query = Query(); var run = await Start(provider, query); var key = new string('3', 49);
+        await Progress(provider, run.Id, run.Attempt, query).SaveAsync(Document(key), default);
+        await using var db = await provider.GetRequiredService<IDbContextFactory<CrawlerDbContext>>().CreateDbContextAsync();
+        var row = await db.Results.SingleAsync(x => x.ExtractionId == run.Id);
+        var snapshot = JsonNode.Parse(row.ResponseJson)!.AsObject();
+        Assert.False(snapshot.ContainsKey("documentJson")); Assert.False(snapshot.ContainsKey("parsedDocument"));
+        // Snapshots saved by earlier versions keep their own copy; it is ignored instead of returned twice.
+        snapshot["parsedDocument"] = new JsonObject { ["historical"] = true }; snapshot["parseStatus"] = "parsed";
+        row.ResponseJson = snapshot.ToJsonString(); await db.SaveChangesAsync();
+        await db.Extractions.Where(x => x.Id == run.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.JobStatus, JobStatus.Completed));
+        using var scope = provider.CreateScope(); var jobs = scope.ServiceProvider.GetRequiredService<IExtractionJobs>();
+        var detail = (await jobs.DocumentAsync(run.Id, query.CompanyId, row.Id, default))!.Value;
+        Assert.Equal(key, detail.GetProperty("documentJson").GetProperty("infoTributaria").GetProperty("claveAcceso").GetString());
+        Assert.False(detail.GetProperty("document").TryGetProperty("parsedDocument", out _));
+        var synchronous = await jobs.ResultAsync(run.Id, query.CompanyId, default);
+        Assert.Equal(key, Assert.Single(synchronous!.Documents).DocumentJson!.Value.GetProperty("infoTributaria").GetProperty("claveAcceso").GetString());
+        Assert.Single(await db.Conversions.Where(x => x.DocumentId == row.DocumentId).ToListAsync());
     }
     [PostgresFact]
     public async Task Recovery_RevalidatesLegacyFilesAndRejectsInvalidStoredContent()
@@ -655,7 +677,7 @@ public sealed class PostgresJobTests
         await Progress(provider, first.Id, first.Attempt, pdfQuery).SaveAsync(Document(key, DownloadFormat.Pdf), default);
         var second = await Start(provider, pdfQuery);
         var pdf = await Progress(provider, second.Id, second.Attempt, pdfQuery).FindSavedAsync(key, 1, 0, default);
-        Assert.NotNull(pdf); Assert.Equal(DocumentParseStatus.NotApplicable, pdf.ParseStatus);
+        Assert.NotNull(pdf);
         Assert.Equal(1, parser.Calls); Assert.Equal(0, ((MemoryStorage)provider.GetRequiredService<IDocumentStorage>()).Reads);
         await using var db = await provider.GetRequiredService<IDbContextFactory<CrawlerDbContext>>().CreateDbContextAsync();
         var file = await db.Files.SingleAsync(x => x.Format == DownloadFormat.Pdf && x.DocumentId == db.Documents.Where(d => d.CompanyId == query.CompanyId).Select(d => d.Id).Single());

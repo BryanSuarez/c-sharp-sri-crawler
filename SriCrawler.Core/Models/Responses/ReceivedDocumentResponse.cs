@@ -15,10 +15,11 @@ public sealed class ReceivedDocumentResponse
     public DocumentValidationResult Validation { get; set; } = new();
     public DocumentStorageStatus StorageStatus { get; set; } = DocumentStorageStatus.NotAttempted;
     public MetadataParseStatus MetadataParseStatus => Metadata?.MetadataParseStatus ?? MetadataParseStatus.NotChecked;
-    public DocumentParseStatus ParseStatus { get; set; } = DocumentParseStatus.NotApplicable;
     public DocumentStorageReference? Storage { get; set; }
     public string? FilePath { get; set; }
-    public object? ParsedDocument { get; set; }
+    /// <summary>Filled only when reading a finished extraction. Conversions are stored once, outside this snapshot.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public System.Text.Json.JsonElement? DocumentJson { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string? XmlHash { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string? SourceXml { get; set; }
     [System.Text.Json.Serialization.JsonObjectCreationHandling(System.Text.Json.Serialization.JsonObjectCreationHandling.Populate)]

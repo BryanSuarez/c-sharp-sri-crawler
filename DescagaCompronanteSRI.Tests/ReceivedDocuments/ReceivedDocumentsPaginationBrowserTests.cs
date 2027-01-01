@@ -29,7 +29,7 @@ public sealed class ReceivedDocumentsPaginationBrowserTests
             var document = Assert.Single(snapshot.Rows).Result.Value!;
             Assert.Equal(number.ToString().PadLeft(49, '0'), document.Metadata.AuthorizationNumber);
             Assert.Contains($":{number - 1}:lnkXml", document.XmlLinkId);
-            var xml = await new XmlDocumentDownloadStrategy(new DocumentParser(), NullLogger<XmlDocumentDownloadStrategy>.Instance)
+            var xml = await new XmlDocumentDownloadStrategy(NullLogger<XmlDocumentDownloadStrategy>.Instance)
                 .DownloadAsync(fixture, document);
             Assert.True(xml.IsSuccess);
             await using (var content = xml.Value!)

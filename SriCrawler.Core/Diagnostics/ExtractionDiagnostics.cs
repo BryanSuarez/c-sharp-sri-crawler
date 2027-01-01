@@ -11,7 +11,7 @@ public enum DiagnosticOperation
 {
     BrowserStartup, SessionCleanup, Authentication, ProfileRead, PortalAccess, Query,
     TableRead, Pagination, CandidateLookup, ReuseLookup, StorageInspection, StorageRead,
-    Download, Validation, StorageWrite, LegacyParsing, JsonParsing, Persistence
+    Download, Validation, StorageWrite, JsonParsing, Persistence
 }
 [JsonConverter(typeof(ApiEnumConverter<DiagnosticOutcome>))]
 public enum DiagnosticOutcome { Succeeded, Failed, Cancelled, Unsupported }

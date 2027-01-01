@@ -22,7 +22,7 @@ public interface IDocumentReuseResolver
 }
 
 public sealed class DocumentReuseResolver(IDbContextFactory<CrawlerDbContext> factory, IDocumentStorage storage,
-    IDocumentValidator validator, IOptions<DocumentValidationOptions> options, IDocumentParser documentParser) : IDocumentReuseResolver
+    IDocumentValidator validator, IOptions<DocumentValidationOptions> options) : IDocumentReuseResolver
 {
     private readonly Dictionary<string, List<DocumentFile>> candidates = new(StringComparer.Ordinal);
     private readonly HashSet<string> preparedKeys = new(StringComparer.Ordinal);
@@ -107,10 +107,6 @@ public sealed class DocumentReuseResolver(IDbContextFactory<CrawlerDbContext> fa
                 }
                 if (requiresValidation && !await ReadAndValidateAsync()) continue;
                 await using var db = await factory.CreateDbContextAsync(token);
-                var source = await db.Results.AsNoTracking().Where(x => x.DocumentId == file.DocumentId && x.FileHash == validation.Sha256 &&
-                    x.DownloadStatus == DocumentDownloadStatus.Downloaded).OrderByDescending(x => x.Id)
-                    .Select(x => x.ResponseJson).FirstOrDefaultAsync(token);
-                var parsed = source is null ? null : ExtractionJobs.Deserialize<ReceivedDocumentResponse>(source);
                 response.Validation = validation;
                 response.Storage = reference with { Revision = inspection.Revision };
                 response.FilePath = file.LocalPath;
@@ -119,34 +115,18 @@ public sealed class DocumentReuseResolver(IDbContextFactory<CrawlerDbContext> fa
                 if (query.DownloadFormat == DownloadFormat.Xml)
                 {
                     var conversion = await CompatibleConversionAsync(db, file.DocumentId, validation.Sha256!, token);
-                    // Fetch stored bytes only if either interpretation cannot be reused.
-                    var hasParsedDocument = parsed?.ParseStatus == DocumentParseStatus.Parsed && parsed.ParsedDocument is not null;
+                    // Fetch stored bytes only if the conversion cannot be reused.
                     var guide = query.DocumentType is DocumentType.RemissionGuide or DocumentType.RemissionGuideAlternative;
-                    if ((!hasParsedDocument || conversion is null) && !guide && !await ReadAndValidateAsync()) continue;
+                    if (conversion is null && !guide && !await ReadAndValidateAsync()) continue;
                     response.Validation = validation;
                     response.XmlHash = validation.Sha256;
-                    // Validation may have rebound the evidence to different bytes. Never reuse the old conversion in that case.
-                    if (conversion?.XmlHash != validation.Sha256) conversion = await CompatibleConversionAsync(db, file.DocumentId, validation.Sha256!, token);
+                    // Persistence looks the conversion up again by this hash, in case validation rebound the evidence to different bytes.
                     if (content is not null)
                     {
                         content.Stream.Position = 0;
                         using var reader = new StreamReader(content.Stream, leaveOpen: true);
                         response.SourceXml = await reader.ReadToEndAsync(token);
                         content.Stream.Position = 0;
-                    }
-                    if (hasParsedDocument && parsed!.Validation.Sha256 == validation.Sha256)
-                    { response.ParseStatus = parsed.ParseStatus; response.ParsedDocument = parsed.ParsedDocument; }
-                    else if (guide)
-                    { response.ParseStatus = DocumentParseStatus.Unsupported; response.Errors.Add(new(ExtractionErrorCode.UnsupportedDocumentType, "Interpretation of this document type is not supported yet.", row, page)); }
-                    else
-                    {
-                        DocumentParseResult interpretation;
-                        try { interpretation = await ExtractionDiagnostics.MeasureAsync(DiagnosticOperation.LegacyParsing, () => documentParser.ParseAsync(content!, query.DocumentType).WaitAsync(token),
-                            value => value.Status == DocumentParseStatus.Failed ? DiagnosticOutcome.Failed : value.Status == DocumentParseStatus.Unsupported ? DiagnosticOutcome.Unsupported : DiagnosticOutcome.Succeeded); }
-                        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                        catch (Exception) { interpretation = new(DocumentParseStatus.Failed, Error: new(ExtractionErrorCode.ParsingFailed, "Stored document content could not be interpreted.")); }
-                        response.ParseStatus = interpretation.Status; response.ParsedDocument = interpretation.Document;
-                        if (interpretation.Error is not null) response.Errors.Add(interpretation.Error with { PageNumber = page, RowIndex = row });
                     }
                 }
                 response.StorageStatus = DocumentStorageStatus.Stored;

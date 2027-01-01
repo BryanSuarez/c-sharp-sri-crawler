@@ -59,7 +59,9 @@ public sealed class ReceivedDocumentsApiTests : IClassFixture<ReceivedDocumentsA
         Assert.Equal("2026-06-01", document.GetProperty("metadata").GetProperty("issuedDate").GetString());
         Assert.EndsWith("-05:00", document.GetProperty("metadata").GetProperty("authorizedAtIso").GetString());
         Assert.Equal(1, body.GetProperty("metadataIssueCount").GetInt32());
-        Assert.Equal("parsed", document.GetProperty("parseStatus").GetString());
+        Assert.False(document.TryGetProperty("parseStatus", out _));
+        Assert.False(document.TryGetProperty("parsedDocument", out _));
+        Assert.Equal("1790012345001", document.GetProperty("documentJson").GetProperty("infoTributaria").GetProperty("ruc").GetString());
         Assert.Equal("s3", document.GetProperty("storage").GetProperty("provider").GetString());
         Assert.Equal("test-bucket", document.GetProperty("storage").GetProperty("bucket").GetString());
         Assert.False(document.GetProperty("storage").TryGetProperty("localPath", out _));
@@ -401,7 +403,7 @@ public sealed class ReceivedDocumentsApiTests : IClassFixture<ReceivedDocumentsA
                     AcquisitionSource = DocumentAcquisitionSource.Downloaded, DownloadFormat = query.DownloadFormat, DownloadStatus = DocumentDownloadStatus.Downloaded,
                     Storage = new DocumentStorageReference(StorageProvider.S3, "test-bucket",
                         "acme/1790012345001/2026/06/received/invoice/" + new string('1', 49) + ".xml"),
-                    ParseStatus = DocumentParseStatus.Parsed
+                    DocumentJson = JsonSerializer.SerializeToElement(new { infoTributaria = new { ruc = query.User } })
                 });
             else result.Errors.Add(new(ExtractionErrorCode.QueryFailed, "Query failed."));
             return Task.FromResult(result);

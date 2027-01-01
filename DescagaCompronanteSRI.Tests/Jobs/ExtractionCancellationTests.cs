@@ -385,7 +385,7 @@ public sealed class ExtractionCancellationTests
                     Stored = await storage!.SaveAsync(context, content, token);
                     await progress.SaveAsync(new() { PageNumber = 1, RowIndex = 0, Metadata = new() { AuthorizationNumber = new string('1', 49) },
                         DownloadFormat = DownloadFormat.Pdf, DownloadStatus = DocumentDownloadStatus.Downloaded, StorageStatus = DocumentStorageStatus.Stored,
-                        ParseStatus = DocumentParseStatus.NotApplicable, Storage = Stored, Validation = validation }, token);
+                        Storage = Stored, Validation = validation }, token);
                 }
                 Started.TrySetResult(); await Task.Delay(Timeout.Infinite, token);
                 throw new InvalidOperationException("Unreachable.");

@@ -18,9 +18,9 @@ namespace DescagaCompronanteSRI.Tests.ReceivedDocuments;
 public class ReceivedDocumentsServiceTests
 {
     [Theory]
-    [InlineData(DownloadFormat.Xml, DocumentParseStatus.Parsed)]
-    [InlineData(DownloadFormat.Pdf, DocumentParseStatus.NotApplicable)]
-    public async Task Query_ProcessesAndDisposesContent(DownloadFormat format, DocumentParseStatus parseStatus)
+    [InlineData(DownloadFormat.Xml)]
+    [InlineData(DownloadFormat.Pdf)]
+    public async Task Query_ProcessesAndDisposesContent(DownloadFormat format)
     {
         var scenario = new Scenario();
         var diagnostics = new ExtractionDiagnostics(TimeProvider.System, NullLogger.Instance);
@@ -36,7 +36,6 @@ public class ReceivedDocumentsServiceTests
         Assert.Equal(1, response.DownloadedCount);
         Assert.Equal(0, response.FailedCount);
         var document = Assert.Single(response.Documents);
-        Assert.Equal(parseStatus, document.ParseStatus);
         Assert.Equal("1790012345001", response.TaxpayerId);
         Assert.Equal("Test Company", response.BusinessName);
         Assert.Equal("acme", response.CompanyId);
@@ -102,28 +101,6 @@ public class ReceivedDocumentsServiceTests
         Assert.Equal(ExtractionErrorCode.StorageFailed, response.Documents[0].Errors.Single().Code);
         Assert.All(scenario.Contents, content => Assert.False(content.Stream.CanRead));
         Assert.True(scenario.Session.Disposed);
-    }
-
-    [Fact]
-    public async Task Query_ParsingExceptionKeepsDownloadedFileAndReportsInterpretationFailure()
-    {
-        var scenario = new Scenario { ThrowOnParse = true };
-        var response = await scenario.Service.QueryAsync(Query());
-        var document = Assert.Single(response.Documents);
-        Assert.Equal(DocumentDownloadStatus.Downloaded, document.DownloadStatus);
-        Assert.Equal(DocumentParseStatus.Failed, document.ParseStatus);
-        Assert.Equal(ExtractionErrorCode.ParsingFailed, document.Errors.Single().Code);
-        Assert.Equal(1, scenario.SaveCount);
-    }
-
-    [Fact]
-    public async Task Query_UnsupportedInterpretationStillSavesOriginal()
-    {
-        var scenario = new Scenario();
-        var response = await scenario.Service.QueryAsync(Query() with { DocumentType = DocumentType.RemissionGuide });
-        Assert.Equal(DocumentParseStatus.Unsupported, response.Documents[0].ParseStatus);
-        Assert.Equal(DocumentDownloadStatus.Downloaded, response.Documents[0].DownloadStatus);
-        Assert.Equal(ExtractionErrorCode.UnsupportedDocumentType, response.Documents[0].Errors.Single().Code);
     }
 
     [Theory]
@@ -198,14 +175,13 @@ public class ReceivedDocumentsServiceTests
     }
 
     [Fact]
-    public async Task Query_RejectsInvalidContentBeforeStorageOrParsing()
+    public async Task Query_RejectsInvalidContentBeforeStorage()
     {
-        var scenario = new Scenario { InvalidContent = true, ThrowOnParse = true };
+        var scenario = new Scenario { InvalidContent = true };
         var response = await scenario.Service.QueryAsync(Query());
         var document = Assert.Single(response.Documents);
         Assert.Equal(DocumentValidationStatus.Invalid, document.Validation.Status);
         Assert.Equal(DocumentStorageStatus.NotAttempted, document.StorageStatus);
-        Assert.Equal(DocumentParseStatus.NotApplicable, document.ParseStatus);
         Assert.Equal(0, scenario.SaveCount);
         Assert.Equal(1, response.ValidationIssueCount);
         Assert.True(scenario.Session.Disposed);
@@ -468,7 +444,7 @@ public class ReceivedDocumentsServiceTests
     };
 
     private sealed class Scenario : IReceivedDocumentsSessionFactory, IReceivedDocumentsPage,
-        IDocumentDownloader, IDocumentParser, IDocumentStorage, IDocumentValidator
+        IDocumentDownloader, IDocumentStorage, IDocumentValidator
     {
         public IReadOnlyList<ReceivedDocumentsPageSnapshot>? Pages { get; init; }
         public int MaxPages { get; init; } = 1000;
@@ -485,7 +461,6 @@ public class ReceivedDocumentsServiceTests
         public StorageProvider Provider { get; init; } = StorageProvider.Local;
         public bool InvalidContent { get; init; }
         public bool MetadataIssue { get; init; }
-        public bool ThrowOnParse { get; init; }
         public bool ThrowOnOpen { get; init; }
         public IDocumentStorage? StorageOverride { get; init; }
         public IDocumentValidator? ValidatorOverride { get; init; }
@@ -494,7 +469,7 @@ public class ReceivedDocumentsServiceTests
         public DocumentStorageContext? LastStorageContext { get; private set; }
         public List<DocumentContent> Contents { get; } = [];
         public FakeSession Session { get; private set; } = null!;
-        public ReceivedDocumentsService Service => new(this, this, this, this, StorageOverride ?? this,
+        public ReceivedDocumentsService Service => new(this, this, this, StorageOverride ?? this,
             NullLogger<ReceivedDocumentsService>.Instance, Options.Create(new ReceivedDocumentsPaginationOptions { MaxPages = MaxPages }), ValidatorOverride ?? this);
         public IReceivedDocumentsSession Create() => Session = new FakeSession(FailureStage == "login");
 
@@ -539,10 +514,6 @@ public class ReceivedDocumentsServiceTests
             Task.FromResult(new DocumentValidationResult { Status = InvalidContent || InvalidAccessKey ? DocumentValidationStatus.Invalid : DocumentValidationStatus.Valid,
                 ValidatorVersion = Version, Sha256 = "fixture-hash", SizeBytes = content.Stream.Length,
                 Errors = InvalidContent || InvalidAccessKey ? [new(ExtractionErrorCode.InvalidDocument, "Invalid content.")] : [] });
-
-        public OperationResult<string> ExtractXml(string response) => new DocumentParser().ExtractXml(response);
-        public Task<DocumentParseResult> ParseAsync(DocumentContent content, DocumentType documentType) =>
-            ThrowOnParse ? throw new InvalidOperationException("Parse failure") : new DocumentParser().ParseAsync(content, documentType);
 
         public Task<DocumentStorageReference> SaveAsync(DocumentStorageContext context, DocumentContent content, CancellationToken cancellationToken = default)
         {

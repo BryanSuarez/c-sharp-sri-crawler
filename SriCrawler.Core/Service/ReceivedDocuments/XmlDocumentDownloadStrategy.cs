@@ -9,9 +9,16 @@ using DescagaCompronanteSRI.Models.Extraction;
 namespace DescagaCompronanteSRI.Services.ReceivedDocuments;
 
 public sealed class XmlDocumentDownloadStrategy(
-    IDocumentParser parser, ILogger<XmlDocumentDownloadStrategy> logger, IOptions<DocumentValidationOptions>? options = null) : IDocumentDownloadStrategy
+    ILogger<XmlDocumentDownloadStrategy> logger, IOptions<DocumentValidationOptions>? options = null) : IDocumentDownloadStrategy
 {
     public DownloadFormat Format => DownloadFormat.Xml;
+
+    public static OperationResult<string> ExtractXml(string response)
+    {
+        try { return OperationResult<string>.Success(SafeSriXml.Extract(response)); }
+        catch (System.Xml.XmlException)
+        { return OperationResult<string>.Failure(ExtractionErrorCode.InvalidDocument, "Response does not contain a safe SRI receipt."); }
+    }
 
     public async Task<OperationResult<DocumentContent>> DownloadAsync(
         IReceivedDocumentsSession session, ReceivedDocumentReference document, CancellationToken token = default)
@@ -57,7 +64,7 @@ public sealed class XmlDocumentDownloadStrategy(
                     await Task.Delay(SriRetryPolicy.DownloadBackoff(attempt), token);
                     continue;
                 }
-                var extracted = parser.ExtractXml(response);
+                var extracted = ExtractXml(response);
                 if (!extracted.IsSuccess)
                 {
                     return new(default, extracted.Error);

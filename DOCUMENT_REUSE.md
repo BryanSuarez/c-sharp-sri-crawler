@@ -50,7 +50,7 @@ This lightweight policy detects observable changes and avoids repeated body tran
 
 Each extraction receives its own result with the current portal metadata, page, row and metadata errors. It links to the existing file and compatible conversion instead of copying previous extraction metadata. Completed historical snapshots are preserved.
 
-Compatible JSON requires the same canonical document and XML hash, successful parsing, `taxo-sri-xml-2-json` name, pinned version `1.8.0` and schema version `1`. Confirmed compatible conversions are reused even when a refresh downloads identical XML. Failed attempts do not erase earlier successful conversions. C# `parsedDocument` remains separate and is recovered from a matching stored result or interpreted from stored XML when needed. PDF has no JSON; guides retain unsupported interpretation.
+Compatible JSON requires the same canonical document and XML hash, successful parsing, `taxo-sri-xml-2-json` name, pinned version `1.8.0` and schema version `1`. Confirmed compatible conversions are reused even when a refresh downloads identical XML. Failed attempts do not erase earlier successful conversions. The conversion is the only stored interpretation; results reference it. PDF has no JSON; guides retain unsupported interpretation.
 
 Storage availability, file validation, C# parsing and JSON parsing remain independent. Parser failure can coexist with a successfully reused file. PostgreSQL failures interrupt the worker; it does not continue without confirmed progress. Taxpayer exclusion, attempt ownership, shutdown handling and visibility renewal remain active.
 

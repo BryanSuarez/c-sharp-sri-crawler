@@ -12,7 +12,7 @@ namespace DescagaCompronanteSRI.Services.ReceivedDocuments;
 
 public sealed class ReceivedDocumentsService(
     IReceivedDocumentsSessionFactory sessionFactory, IReceivedDocumentsPage page,
-    IDocumentDownloader downloader, IDocumentParser parser, IDocumentStorage storage,
+    IDocumentDownloader downloader, IDocumentStorage storage,
     ILogger<ReceivedDocumentsService> logger, IOptions<ReceivedDocumentsPaginationOptions> options, IDocumentValidator validator) : IReceivedDocumentsService, IReceivedExtractionRunner
 {
     public Task<ReceivedDocumentsResponse> QueryAsync(ReceivedDocumentsQuery query) => ExecuteAsync(query, null, CancellationToken.None);
@@ -160,8 +160,8 @@ public sealed class ReceivedDocumentsService(
                         stage: ExtractionStage.Processing, detail: document.Storage is null ? null : ExtractionDiagnostics.Name(document.Storage.Provider));
                 document.SourceXml = null;
                 if (progress is not null) await progress.CheckpointAsync(result, token);
-                ExtractionDiagnostics.Safely(() => logger.LogDebug("Received page {Page}, row {Row}: {Status}, acquisition {AcquisitionSource}, parse {ParseStatus}, provider {provider}; {Count} results accumulated.",
-                    expectedPage, row.RowIndex, document.DownloadStatus, ExtractionDiagnostics.Name(document.AcquisitionSource), ExtractionDiagnostics.Name(document.ParseStatus),
+                ExtractionDiagnostics.Safely(() => logger.LogDebug("Received page {Page}, row {Row}: {Status}, acquisition {AcquisitionSource}, provider {provider}; {Count} results accumulated.",
+                    expectedPage, row.RowIndex, document.DownloadStatus, ExtractionDiagnostics.Name(document.AcquisitionSource),
                     document.Storage is null ? null : ExtractionDiagnostics.Name(document.Storage.Provider), result.DiscoveredCount));
             }
             ExtractionDiagnostics.Event(logger, LogLevel.Information, DiagnosticEvent.PageProcessed, detail: expectedPage);
@@ -268,24 +268,6 @@ public sealed class ReceivedDocumentsService(
             result.FilePath = result.Storage.LocalPath;
             result.DownloadStatus = DocumentDownloadStatus.Downloaded;
             result.AcquisitionSource = DocumentAcquisitionSource.Downloaded;
-            content.Stream.Position = 0;
-            stage = ExtractionErrorCode.ParsingFailed;
-            DocumentParseResult parsed;
-            try
-            {
-                parsed = await ExtractionDiagnostics.MeasureAsync(DiagnosticOperation.LegacyParsing, () => parser.ParseAsync(content, query.DocumentType).WaitAsync(token),
-                    value => value.Status == DocumentParseStatus.Failed ? DiagnosticOutcome.Failed :
-                        value.Status == DocumentParseStatus.Unsupported ? DiagnosticOutcome.Unsupported : DiagnosticOutcome.Succeeded);
-            }
-            catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
-            catch (Exception exception)
-            {
-                ExtractionDiagnostics.Event(logger, LogLevel.Warning, DiagnosticEvent.OperationFinished, code: "parsingFailed", errorType: exception.GetType().Name);
-                parsed = new(DocumentParseStatus.Failed, Error: new(stage, "Document content could not be interpreted."));
-            }
-            result.ParseStatus = parsed.Status;
-            result.ParsedDocument = parsed.Document;
-            if (parsed.Error is not null) result.Errors.Add(parsed.Error with { RowIndex = rowIndex, PageNumber = pageNumber });
         }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
         catch (Exception exception)
