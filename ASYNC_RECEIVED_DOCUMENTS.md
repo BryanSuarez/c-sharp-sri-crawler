@@ -4,7 +4,7 @@ Received queries are persistent jobs. The API accepts them, Hangfire executes th
 
 ## Local setup in Warp
 
-Requirements: .NET 8 SDK/runtime (the existing TwoCaptcha project also targets .NET 7), Chrome, PostgreSQL 17, Node.js 22+ and pnpm 11.19.0. Existing Playwright downloads remain sequential. Start with one extraction worker.
+Requirements: .NET 10 SDK/runtime, Chrome, PostgreSQL 17, Node.js 24+ and pnpm 11.19.0. Existing Playwright downloads remain sequential. Start with one extraction worker.
 
 1. Copy `.env.jobs.example` to `.env.jobs`. Set the PostgreSQL connection string and password. Generate a permanent encryption key with `openssl rand -base64 32` and assign it to `ExtractionJobs__EncryptionKey`. Do not regenerate it while jobs are pending. Development loads `.env.jobs` from the project directory or its immediate parent, without modifying process variables; environment variables take precedence. Keep the existing `.env.storage` configuration.
 2. Start PostgreSQL. For local Compose PostgreSQL only, add a loopback port binding using an override or use your local PostgreSQL installation. Production Compose intentionally keeps its database private.

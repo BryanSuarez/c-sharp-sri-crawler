@@ -1,6 +1,6 @@
 # Descarga de Comprobantes SRI 🇪🇨
 
-API REST en **ASP.NET Core 8** que automatiza consultas en el portal del SRI Ecuador con **Playwright + Chrome** para descargar comprobantes electrónicos **recibidos** y **emitidos**.
+API REST en **ASP.NET Core 10** que automatiza consultas en el portal del SRI Ecuador con **Playwright + Chrome** para descargar comprobantes electrónicos **recibidos** y **emitidos**.
 
 > Estado actual: recibidos se ejecuta **asíncronamente por defecto** con Hangfire/PostgreSQL, worker .NET y parser Node.js. Soporta **XML o PDF**, con espera síncrona opcional. Emitidos conserva su contrato **PDF**.
 
@@ -56,9 +56,9 @@ Para recibidos, la API persiste la solicitud y responde `202` con un identificad
 
 | Área | Tecnología |
 |---|---|
-| Framework | ASP.NET Core 8 |
+| Framework | ASP.NET Core 10 |
 | Lenguaje | C# |
-| Automatización | Microsoft Playwright 1.60 + Chrome/Chromium |
+| Automatización | Microsoft Playwright 1.66 + Chrome/Chromium |
 | API docs | Swagger / Swashbuckle |
 | XML | `System.Xml`, `XDocument`, `XmlSerializer` |
 | Contenedores | Docker, Docker Compose |
@@ -74,14 +74,16 @@ Para recibidos, la API persiste la solicitud y responde `202` con un identificad
 ├── SriCrawler.Worker/          # Hangfire server and recoverable dispatcher
 ├── sri-document-parser/        # Private Fastify service and real-library fixtures
 ├── DescagaCompronanteSRI.Tests/
-├── TwoCaptcha/
+├── Directory.Build.props        # Versión de .NET compartida
+├── Directory.Packages.props     # Versiones de todas las librerías
+├── global.json                  # SDK requerido
 ├── .env.jobs.example
 ├── .env.storage.example
 ├── docker-compose.yml
 └── ASYNC_RECEIVED_DOCUMENTS.md
 ```
 
-> Nota: el proyecto `TwoCaptcha` existe como referencia local, pero el flujo principal actual no depende de él directamente.
+> La versión de .NET y las de las librerías se cambian solo en la raíz. Después de cambiarlas, ejecuta `dotnet restore --force-evaluate` en los proyectos para actualizar los `packages.lock.json`.
 
 ## Cómo funciona
 
@@ -428,7 +430,7 @@ Esta prueba requiere permisos de escritura, lectura y eliminación (incluida eli
 
 ### Requisitos
 
-- .NET SDK 8.0+
+- .NET SDK 10.0
 - Google Chrome estable
 - Dependencias de Playwright instaladas
 - Acceso a Internet
@@ -557,7 +559,6 @@ Prioridades antes de producción:
 4. Verificar respaldos/restauración, alertas y capacidad de la beta.
 5. Mantener el volumen y S3/R2 privados y usar HTTPS fuera del equipo.
 6. Completar una nueva aceptación comercial sobre el almacenamiento remoto configurado.
-7. Revisar si la referencia a `TwoCaptcha` debe mantenerse, aislarse o removerse.
 
 Limitaciones actuales:
 

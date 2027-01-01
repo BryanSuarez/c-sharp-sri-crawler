@@ -114,7 +114,8 @@ public class ReceivedDocumentsBrowserTests
 
 public sealed class BrowserFactAttribute : FactAttribute
 {
-    public BrowserFactAttribute()
+    public BrowserFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1) : base(sourceFilePath, sourceLineNumber)
     {
         if (Environment.GetEnvironmentVariable("SRI_BROWSER_TESTS") != "1")
             Skip = "Set SRI_BROWSER_TESTS=1 to run the local Chrome fixture (no SRI access).";
