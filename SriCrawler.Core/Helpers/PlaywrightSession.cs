@@ -74,7 +74,6 @@ namespace DescagaCompronanteSRI.Helpers
             {
                 Locale = "es-EC",
                 TimezoneId = "America/Guayaquil",
-                IgnoreHTTPSErrors = true,
                 ViewportSize = new ViewportSize { Width = 1920, Height = 1080 },
                 // User-Agent real de Chrome 136 en Windows — sin esto headless se delata
                 UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
