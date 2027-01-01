@@ -43,6 +43,26 @@ Three consecutive failed downloads are also treated as a possible lost session, 
 - Progress: `ExtractionJobs__StallTimeoutSeconds` (default 600) without a stage, page, document or checkpoint releases the worker. Keep it above the longest bounded wait, about five minutes.
 - Closing the browser is bounded, so a frozen Chrome does not hold the worker.
 
+## Emergency extraction without the queue
+
+The synchronous mode uses the same queue and worker as the asynchronous one, so it does not help when they are blocked. This command runs one extraction immediately in its own process. It needs PostgreSQL and storage, but not Hangfire, the dispatcher or the API.
+
+```bash
+docker compose --env-file .env.jobs stop worker
+docker compose --env-file .env.jobs run --rm worker --extract      # asks for the data; the password is not shown
+docker compose --env-file .env.jobs run --rm worker --run <ID>     # an extraction that was already requested
+docker compose --env-file .env.jobs start worker
+```
+
+Stop the worker first when it is blocked: it may still own the account or the company turn, and the command never opens a second session for the same account. Results, attempts, limits and cancellation are the usual ones, and the extraction is visible in the API. If the command stops halfway, the normal worker continues the extraction.
+
+Exit codes: `0` completed or no documents, `1` failed or incomplete, `2` waiting for a CAPTCHA or account in use, `64` invalid arguments, `130` interrupted.
+
+## Evidence shown with each result
+
+- `businessName` comes from the SRI profile page after signing in. It is read without loading the page again.
+- A PDF is `verified` when it contains the requested access key anywhere in its text, because SRI prints the key away from its label. Files stored with earlier validator versions are checked again the next time they are reused.
+
 ## Activation
 
 Back up PostgreSQL, apply `ExtractionFailureReason` and restart the API and every worker together. The migration adds two nullable columns; earlier extractions keep `null` instead of an invented reason.

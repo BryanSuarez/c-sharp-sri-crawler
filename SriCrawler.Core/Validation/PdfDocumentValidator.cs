@@ -47,18 +47,27 @@ public sealed class PdfDocumentValidator(IOptions<DocumentValidationOptions> opt
             if (pdf.NumberOfPages > options.Value.MaxPdfPages)
                 return Reject("PDF exceeds the configured page limit.", ExtractionErrorCode.InputTooLarge);
             var candidates = new HashSet<string>(StringComparer.Ordinal);
+            var found = false;
             for (var number = 1; number <= pdf.NumberOfPages; number++)
             {
                 token.ThrowIfCancellationRequested();
                 var page = pdf.GetPage(number);
-                foreach (Match match in Regex.Matches(page.Text, @"(?:CLAVE\s*DE\s*ACCESO|N[ÚU]MERO\s*DE\s*AUTORIZACI[ÓO]N)\s*:?\s*([0-9]{49})(?![0-9])", RegexOptions.IgnoreCase)) candidates.Add(match.Groups[1].Value);
+                var text = page.Text;
+                // SRI prints the key in a second column, so its label is usually far from it in the extracted text.
+                found |= text.Contains(accessKey, StringComparison.Ordinal);
+                foreach (Match match in Regex.Matches(text, @"(?:CLAVE\s*DE\s*ACCESO|N[ÚU]MERO\s*DE\s*AUTORIZACI[ÓO]N)\s*:?\s*([0-9]{49})(?![0-9])", RegexOptions.IgnoreCase)) candidates.Add(match.Groups[1].Value);
             }
             checks.Add("allPages");
-            if (candidates.Count == 1)
+            if (found && accessKey.Length == 49)
             {
-                result = result with { IdentityStatus = candidates.Single() == accessKey ? DocumentIdentityStatus.Verified : DocumentIdentityStatus.Mismatch };
-                if (result.IdentityStatus == DocumentIdentityStatus.Mismatch) return Reject("PDF access key does not match the requested document.", ExtractionErrorCode.DocumentIdentityMismatch);
+                // Other keys may belong to related documents.
+                result = result with { IdentityStatus = DocumentIdentityStatus.Verified };
                 checks.Add("accessKey");
+            }
+            else if (candidates.Count == 1)
+            {
+                result = result with { IdentityStatus = DocumentIdentityStatus.Mismatch };
+                return Reject("PDF access key does not match the requested document.", ExtractionErrorCode.DocumentIdentityMismatch);
             }
             return result with { Status = DocumentValidationStatus.Valid, Checks = checks.ToArray() };
         }

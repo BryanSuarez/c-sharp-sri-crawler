@@ -13,6 +13,9 @@ public sealed class SriLoginService(ILogger<SriLoginService>? logger = null) : I
 {
     private readonly ILogger log = logger ?? NullLogger<SriLoginService>.Instance;
     private const string BaseUrl = "https://srienlinea.sri.gob.ec";
+    private const string ProfileUrl = BaseUrl + "/sri-en-linea/contribuyente/perfil";
+    // The second selector belongs to an earlier version of the SRI page.
+    private const string NameSelector = ".nombre-contribuyente, #id_nombre_razon_social";
 
     public async Task<SriUserProfile?> LoginAsync(
         PlaywrightSession session,
@@ -113,22 +116,36 @@ public sealed class SriLoginService(ILogger<SriLoginService>? logger = null) : I
         ExtractionDiagnostics.MeasureAsync(DiagnosticOperation.ProfileRead, () => ReadProfileCoreAsync(session),
             p => string.IsNullOrWhiteSpace(p.BusinessName) ? DiagnosticOutcome.Failed : DiagnosticOutcome.Succeeded);
 
+    // Angular renders the name after the page has loaded.
+    private static async Task<bool> WaitForNameAsync(PlaywrightSession session)
+    {
+        try
+        {
+            await session.Page.WaitForFunctionAsync(
+                "selector => [...document.querySelectorAll(selector)].some(e => e.textContent.trim())", NameSelector, new() { Timeout = 6_000 });
+            return true;
+        }
+        catch (TimeoutException) { return false; }
+    }
+
     private async Task<SriUserProfile> ReadProfileCoreAsync(PlaywrightSession session)
     {
         var profile = new SriUserProfile();
         try
         {
             ExtractionDiagnostics.Event(log, LogLevel.Debug, DiagnosticEvent.BrowserEvent, code: "profileReading");
-            await session.Page.GotoAsync(
-                BaseUrl + "/sri-en-linea/contribuyente/perfil",
-                new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 12_000 });
-
+            // Login already ends on the profile page; reload it only if the name does not appear there.
+            if (!await WaitForNameAsync(session))
+            {
+                await session.Page.GotoAsync(ProfileUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 12_000 });
+                await WaitForNameAsync(session);
+            }
+            profile.BusinessName = System.Text.RegularExpressions.Regex.Replace(await session.Page.EvaluateAsync<string>(
+                "selector => [...document.querySelectorAll(selector)].map(e => e.textContent.trim()).find(Boolean) ?? ''", NameSelector), @"\s+", " ");
             profile.TaxpayerId = await session.Page.EvaluateAsync<string>(
                 "() => document.querySelector('.area-usuario-blue span')?.textContent?.trim() ?? ''");
-            profile.BusinessName = await session.Page.EvaluateAsync<string>(
-                "() => document.querySelector('#id_nombre_razon_social')?.textContent?.trim() ?? ''");
 
-            if (string.IsNullOrWhiteSpace(profile.BusinessName) || string.IsNullOrWhiteSpace(profile.TaxpayerId))
+            if (string.IsNullOrWhiteSpace(profile.BusinessName))
                 ExtractionDiagnostics.Event(log, LogLevel.Warning, DiagnosticEvent.ProfileUnavailable, code: "profileIncomplete");
         }
         catch (Exception ex)

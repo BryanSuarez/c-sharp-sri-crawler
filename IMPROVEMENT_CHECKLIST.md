@@ -43,7 +43,7 @@ This checklist follows the original 14-item received-document review. Checked en
 
 **Commercial item 4: document catalog independent of extraction history.** Let Laravel query documents by company, taxpayer, period and type without selecting an extraction first. Keep this separate from the completed access, workload, cancellation and selected-retry features.
 
-- [ ] **Repair intermittent profile/business-name reads.** Missing profile data is now diagnosed and timed; fixing its selectors/navigation was explicitly deferred from the observability block.
+- [x] **Repair profile/business-name reads.** SRI had changed the element that shows the name and renders it after the page loads; no extraction had ever stored it. Login now waits for the current element without loading the profile twice.
 
 Nightly scheduling, webhooks and frontend integration remain separate blocks. Unauthenticated testing requires explicit local-development mode and the Development environment.
 
@@ -80,3 +80,5 @@ The single-parsing block removed the C# interpretation of receipts, which duplic
 The reliability block (3A) explains and recovers interrupted extractions: separate reasons for credentials, CAPTCHA, lost session, unavailable portal and stalled work, a wait outside the queue after a CAPTCHA, bounded session renewals and time limits for every download. It adds the `ExtractionFailureReason` migration. The suite passed **414 .NET tests**, including simulated portal interruptions in Chrome. After a private backup, real acceptance on January 1, 2027 completed one June 2026 day in PDF (15 of 15) and the whole of July 2026 in XML (357 of 357 reused, 8 pages). SRI rejected the CAPTCHA between one and two times per query and accepted the following attempt. The deliberate wait, the lost session and the stalled release were verified only with simulations.
 
 The July acceptance also exposed an earlier defect: receipts from *negocios populares* were rejected because the published XSDs omit the legend that the SRI technical specification defines. Six of those 357 invoices were affected. Every document type now accepts both legends.
+
+The recovery block (3B) adds an emergency command that runs one extraction without Hangfire, the dispatcher or the API, repairs the business name and verifies the access key printed in PDFs. The suite passed **423 .NET tests**. All 357 stored July 2026 PDFs are now identified by their own key. One real extraction on January 1, 2027 used the command with the worker stopped: seven of seven May 12, 2026 invoices in PDF, all verified, with a business name equal to the one in the taxpayer's own receipts. Stored files are validated again once, the next time they are reused, because the validator version changed.
